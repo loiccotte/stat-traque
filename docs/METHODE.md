@@ -46,7 +46,7 @@ Les agents sont définis dans `.claude/agents/` ; les règles communes dans `CLA
 | T13 | Import des item sets | dev-lcu | T09, T10 | visible dans la boutique |  |
 | T14 | Écran champ select | dev-ui | T07, T11 | mode proposer / appliquer | 🟡 affichage fait (compos, picks, runes, matchups, objets) |
 | T15 | Rangs des 10 joueurs | dev-riot-api | T06, T09 | affichés en < 2 s |  |
-| T16 | Profil rapide : winrate champion, badges | dev-riot-api | T15 | requêtes bornées et en cache |  |
+| T16 | Profil rapide : winrate champion, badges | dev-riot-api | T15 | requêtes bornées et en cache | ✅ badges ; winrate champion (`sur_champion.rs`) : 0 requête par défaut, ≤ 5 / joueur en option ; à vérifier en vraie partie |
 | T17 | Écran partie en cours | dev-ui | T07, T16 | rafraîchi sur événement | ✅ |
 | T18 | Overlay en jeu click-through | dev-ui | T17 | < 40 Mo en partie | 🟡 natif GDI, à vérifier en jeu sous Windows |
 | T19 | Base locale des parties | dev-donnees | T03, T06 | résumé compact par partie (pas le JSON) | ✅ |

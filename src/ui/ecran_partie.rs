@@ -6,7 +6,7 @@
 use eframe::egui::{self, vec2, Align, Color32, Layout, RichText, Ui};
 
 use super::composants::{self, TaillePortrait};
-use super::ecrans::vide;
+use super::ecrans::{couleur_winrate, vide};
 use super::format;
 use super::palette;
 use super::protocole::Demande;
@@ -23,7 +23,8 @@ const PREFIXE_DEMO: &str = "demo-puuid-";
 /// Largeurs des colonnes (en points) : pseudo/champion, rang, victoires, KDA.
 const L_NOM: f32 = 170.0;
 const L_RANG: f32 = 110.0;
-const L_VICTOIRES: f32 = 70.0;
+/// Victoires classées + (en dessous) winrate sur le champion joué (F14).
+const L_VICTOIRES: f32 = 84.0;
 const L_KDA: f32 = 100.0;
 /// Colonne CS (total, et par minute en dessous).
 const L_CS: f32 = 70.0;
@@ -150,9 +151,17 @@ fn ligne_joueur(
                 }
             });
             cellule(ui, L_VICTOIRES, |ui| {
-                if let Some(r) = &j.solo {
-                    ui.label(format!("{} V", r.victoires));
-                }
+                ui.vertical(|ui| {
+                    if let Some(r) = &j.solo {
+                        ui.label(format!("{} V", r.victoires));
+                    }
+                    // F14 : winrate sur le champion joué ; le détail (source, nombre de
+                    // parties lues) est dans l'infobulle pour ne pas surcharger la ligne.
+                    if let Some(b) = &j.sur_champion {
+                        let couleur = b.winrate().map_or(theme::TEXTE_SECONDAIRE, couleur_winrate);
+                        ui.label(RichText::new(b.texte_court()).small().color(couleur)).on_hover_text(b.texte_long());
+                    }
+                });
             });
             cellule(ui, L_KDA, |ui| {
                 if let Some(l) = live {

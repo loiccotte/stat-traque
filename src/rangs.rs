@@ -34,6 +34,7 @@ use serde_json::Value;
 
 use crate::evenement::Evenement;
 use crate::riot_api::{ErreurApi, RiotApi};
+use crate::sur_champion;
 
 const PALIERS: [&str; 10] = [
     "IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND", "MASTER", "GRANDMASTER", "CHALLENGER",
@@ -110,6 +111,11 @@ pub struct InfoJoueur {
     pub maitrise: Option<(u8, u32)>,
     /// Badges à afficher à côté du joueur (voir `Badge`).
     pub badges: Vec<Badge>,
+    /// F14 : winrate et nombre de parties sur le champion joué (voir sur_champion.rs).
+    /// None : rien de connu (pas de partie lue). `default` : lignes JSON des anciennes
+    /// versions de la fenêtre / des enregistrements sans ce champ.
+    #[serde(default)]
+    pub sur_champion: Option<crate::sur_champion::BilanChampion>,
 }
 
 /// Points de maîtrise à partir desquels on considère le joueur comme un « main ».
@@ -348,18 +354,34 @@ fn infos(api: &RiotApi, joueur: &Joueur, avec_parties: bool, file: Option<u16>) 
         meilleur,
         maitrise,
         badges: Vec::new(),
+        sur_champion: None,
     };
-    // Ma propre série vient de la base locale (0 requête), dans la file de la partie
-    // (ou en classée si on ne la connaît pas).
-    let serie = if moi { crate::historique::serie_locale(puuid, file) } else { 0 };
+    // Moi : ma série ET mon bilan sur le champion viennent de la base locale (0 requête),
+    // chargée UNE fois le temps de ces deux calculs puis lâchée.
+    let serie = if moi {
+        let h = crate::historique::Historique::charger(&crate::historique::dossier(), puuid);
+        if champion != 0 {
+            // Base vide (jamais synchronisée) : rien plutôt qu'un « aucune » trompeur.
+            j.sur_champion = Some(sur_champion::bilan_local(&h.parties, champion, sur_champion::famille_de(file)))
+                .filter(|b| b.regardees > 0);
+        }
+        h.serie(&crate::historique::files_serie(file))
+    } else {
+        0
+    };
     j.badges = badges_de(&j, serie);
-    let ids = if avec_parties {
+    let ids: Vec<String> = if avec_parties {
         api.ids_parties(puuid, PARTIES_GROUPE)
             .map(|v| v.as_array().into_iter().flatten().filter_map(|i| i.as_str().map(String::from)).collect())
             .unwrap_or_default()
     } else {
         Vec::new()
     };
+    // Les autres : bilan tiré des parties déjà dans le cache disque (0 requête). Le
+    // téléchargement de parties manquantes (option) se fait après, voir `scouter_partie`.
+    if !moi && champion != 0 && !ids.is_empty() {
+        j.sur_champion = sur_champion::bilan_autre(api, &ids, puuid, champion, file, 0);
+    }
     (j, ids)
 }
 
@@ -407,6 +429,7 @@ fn participants_spectator(partie: &Value, mon_puuid: &str) -> (Vec<Joueur>, Vec<
                 meilleur: None,
                 maitrise: None,
                 badges: Vec::new(),
+                sur_champion: None,
             });
         } else {
             joueurs.push((puuid.to_string(), nom.to_string(), champion, bleu, puuid == mon_puuid));
@@ -440,19 +463,62 @@ pub fn scouter_partie(api: Arc<RiotApi>, mon_puuid: String, session: u32, tx: Se
         // Groupes (duos / premades) à partir des parties récentes en commun.
         let entrees: Vec<(bool, &[String])> = resultats.iter().map(|(j, ids)| (j.bleu, ids.as_slice())).collect();
         let numeros = groupes(&entrees);
-        let mut infos: Vec<InfoJoueur> = resultats
+        let (mut infos, ids): (Vec<InfoJoueur>, Vec<Vec<String>>) = resultats
             .into_iter()
             .zip(numeros)
-            .map(|((mut j, _), groupe)| {
+            .map(|((mut j, ids), groupe)| {
                 if let Some(n) = groupe {
                     j.badges.push(Badge::Groupe(n));
                 }
-                j
+                (j, ids)
             })
-            .collect();
+            .unzip();
+        let nb_recherches = infos.len();
         infos.extend(masques);
         crate::log!("Rangs : {} (mesuré pour cette partie).", crate::riot_api::Compteurs::depuis(avant));
-        let _ = tx.send(Evenement::Rangs { session, joueurs: infos });
+        let _ = tx.send(Evenement::Rangs { session, joueurs: infos.clone() });
+
+        // 2e temps (F14, seulement avec `bilan_reseau=N`) : les rangs sont déjà affichés ;
+        // on télécharge au plus N parties manquantes par joueur pour compléter son
+        // winrate sur le champion, puis on renvoie la liste si quelque chose a changé.
+        let budget = sur_champion::budget_reseau(&crate::stockage::Reglages::charger());
+        // On associe chaque ligne à son joueur par position : si un fil a planté plus haut
+        // (ligne manquante), les positions sont décalées -> on ne prend pas le risque.
+        if budget == 0 || nb_recherches != joueurs.len() {
+            return;
+        }
+        let avant = crate::riot_api::Compteurs::maintenant();
+        let nouveaux: Vec<Option<sur_champion::BilanChampion>> = std::thread::scope(|s| {
+            let fils: Vec<_> = infos[..nb_recherches]
+                .iter()
+                .zip(&joueurs)
+                .zip(&ids)
+                .map(|((j, (puuid, ..)), ids)| {
+                    let api = &api;
+                    let ancien = j.sur_champion;
+                    let fil = s.spawn(move || {
+                        if j.moi || j.champion == 0 || ids.is_empty() {
+                            return ancien;
+                        }
+                        sur_champion::bilan_autre(api, ids, puuid, j.champion, file, budget)
+                    });
+                    (fil, ancien)
+                })
+                .collect();
+            // Un fil qui a planté garde le bilan déjà affiché (venu du cache).
+            fils.into_iter().map(|(f, ancien)| f.join().unwrap_or(ancien)).collect()
+        });
+        let mut change = false;
+        for (j, b) in infos.iter_mut().zip(nouveaux) {
+            if j.sur_champion != b {
+                j.sur_champion = b;
+                change = true;
+            }
+        }
+        crate::log!("Winrates sur le champion : {} (bilan_reseau={budget}).", crate::riot_api::Compteurs::depuis(avant));
+        if change {
+            let _ = tx.send(Evenement::Rangs { session, joueurs: infos });
+        }
     });
 }
 
@@ -465,10 +531,12 @@ pub fn scouter_partie(api: Arc<RiotApi>, mon_puuid: String, session: u32, tx: Se
 /// est d'abord converti (lcu/identite.rs : 1 requête locale + account-v1, en cache 24 h,
 /// via le limiteur global). Tout se passe dans CE thread, jamais dans celui du cerveau.
 /// Coût : ≤ 5 conversions (une fois par joueur et par 24 h) + 2 requêtes par allié.
+/// `file` : file du gameflow (ARAM...), pour comparer MON bilan au bon mode de jeu.
 pub fn scouter_allies(
     api: Arc<RiotApi>,
     lcu: Option<crate::lcu::Lcu>,
     allies: Vec<(String, u16, bool)>,
+    file: Option<u16>,
     session: u32,
     tx: Sender<Evenement>,
 ) {
@@ -501,7 +569,7 @@ pub fn scouter_allies(
         if joueurs.is_empty() {
             return;
         }
-        let infos = infos_paralleles(&api, &joueurs, false, None).into_iter().map(|(j, _)| j).collect();
+        let infos = infos_paralleles(&api, &joueurs, false, file).into_iter().map(|(j, _)| j).collect();
         let _ = tx.send(Evenement::Rangs { session, joueurs: infos });
     });
 }
@@ -559,6 +627,7 @@ mod tests {
             meilleur: None,
             maitrise,
             badges: Vec::new(),
+            sur_champion: None,
         }
     }
 
@@ -604,6 +673,26 @@ mod tests {
         // Mêmes parties, mais la dernière de A est commune : ils enchaînent ensemble.
         let a3 = ids(&["c1", "a2", "a3", "c2", "c3"]);
         assert!(ensemble(&a3, &b2));
+    }
+
+    #[test]
+    fn ancienne_ligne_sans_bilan_reste_lisible() {
+        // La fenêtre (processus enfant) et les enregistrements reçoivent des InfoJoueur
+        // en JSON : une ligne écrite avant F14 (sans `sur_champion`) doit rester lisible.
+        let mut j = joueur(None, false);
+        let mut v = serde_json::to_value(&j).unwrap();
+        v.as_object_mut().unwrap().remove("sur_champion");
+        let relu: InfoJoueur = serde_json::from_value(v).unwrap();
+        assert_eq!(relu, j);
+        // Et l'aller-retour avec un bilan le garde intact.
+        j.sur_champion = Some(sur_champion::BilanChampion {
+            parties: 3,
+            victoires: 2,
+            regardees: 9,
+            source: sur_champion::Source::Recentes,
+        });
+        let relu: InfoJoueur = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert_eq!(relu, j);
     }
 
     #[test]

@@ -56,6 +56,7 @@ mod stats;
 mod riot_api;
 mod serde_statique;
 mod stockage;
+mod sur_champion;
 mod tray;
 mod ui;
 

@@ -295,6 +295,52 @@ impl RiotApi {
         let chemin = format!("/lol/match/v5/matches/{id}");
         self.requete(region_routage(&self.plateforme), &chemin, Duree::Toujours)
     }
+
+    /// Détail d'une partie SEULEMENT s'il est déjà dans le cache disque : jamais de
+    /// requête réseau. Renvoyé en texte brut pour qu'on le lise avec une petite
+    /// structure (voir sur_champion.rs) au lieu d'une `Value` complète de 60 Ko.
+    pub fn partie_en_cache(&self, id: &str) -> Option<String> {
+        let texte = self.cache.lire(&self.url_partie(id))?;
+        compter_cache();
+        Some(texte)
+    }
+
+    /// Un fichier de partie illisible : on l'oublie pour qu'il puisse être redemandé.
+    pub fn oublier_partie(&self, id: &str) {
+        self.cache.oublier(&self.url_partie(id));
+    }
+
+    /// Télécharge le détail d'une partie, l'écrit dans le cache permanent et le renvoie
+    /// en TEXTE (sans construire de `Value` complète : voir sur_champion.rs).
+    /// Même limiteur, même gestion des erreurs que `requete_options`, sans relire le cache.
+    pub fn telecharger_partie(&self, id: &str) -> Result<String, ErreurApi> {
+        let url = self.url_partie(id);
+        let cle = self.cle.as_deref().ok_or(ErreurApi::PasDeCle)?;
+        for _ in 0..2 {
+            self.limiteur.attendre();
+            compter_reseau();
+            match crate::http::internet().get(&url).set("X-Riot-Token", cle).call() {
+                Ok(rep) => {
+                    let texte = rep.into_string().map_err(|_| ErreurApi::Reseau)?;
+                    self.cache.ecrire(&url, &texte, Duree::Toujours);
+                    return Ok(texte);
+                }
+                Err(ureq::Error::Status(429, rep)) => {
+                    let secondes = rep.header("Retry-After").and_then(|s| s.parse().ok()).unwrap_or(5);
+                    self.limiteur.pause(Duration::from_secs(secondes));
+                }
+                Err(ureq::Error::Status(401 | 403, _)) => return Err(ErreurApi::CleInvalide),
+                Err(ureq::Error::Status(404, _)) => return Err(ErreurApi::Introuvable),
+                Err(ureq::Error::Status(code, _)) => return Err(ErreurApi::Autre(code)),
+                Err(ureq::Error::Transport(_)) => return Err(ErreurApi::Reseau),
+            }
+        }
+        Err(ErreurApi::Autre(429))
+    }
+
+    fn url_partie(&self, id: &str) -> String {
+        format!("https://{}.api.riotgames.com/lol/match/v5/matches/{id}", region_routage(&self.plateforme))
+    }
 }
 
 /// Encode un texte pour l'URL (espaces, accents, caractères spéciaux des pseudos).
@@ -311,6 +357,18 @@ fn encoder(texte: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partie_en_cache_ne_fait_jamais_de_requete() {
+        // Sans clé : une requête réseau échouerait (PasDeCle). On ne lit que le disque.
+        let dossier = std::env::temp_dir().join(format!("stat-traque-test-partie-{}", std::process::id()));
+        let api = RiotApi { cle: None, plateforme: "euw1".into(), limiteur: Limiteur::global(), cache: Cache::nouveau(dossier.clone()) };
+        assert_eq!(api.partie_en_cache("EUW1_1"), None);
+        let url = "https://europe.api.riotgames.com/lol/match/v5/matches/EUW1_1";
+        api.cache.ecrire(url, "{\"info\":{}}", Duree::Toujours);
+        assert_eq!(api.partie_en_cache("EUW1_1").as_deref(), Some("{\"info\":{}}"));
+        let _ = std::fs::remove_dir_all(dossier);
+    }
 
     #[test]
     fn routage_par_region() {

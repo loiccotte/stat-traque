@@ -26,7 +26,7 @@ Priorité : P0 indispensable · P1 important · P2 bonus
 |---|---|---|---|---|---|
 | F12 | Tableau des 10 joueurs : champion, KDA, CS, niveau | ✅ | P0 | — | T17 |
 | F13 | Rangs solo / flex des 10 joueurs | ✅ | P0 | requêtes en cache, affichées en < 2 s | T15 |
-| F14 | Winrate du joueur sur son champion, nb de parties | 🔜 | P0 | — | T16 |
+| F14 | Winrate du joueur sur son champion, nb de parties | ✅ | P0 | toi : base locale (0 requête) ; les autres : leurs 20 dernières parties déjà en cache (0 requête), + `bilan_reseau=N` (≤ 5 parties téléchargées par joueur, après l'affichage des rangs) ; même famille de modes, remakes exclus | T16 |
 | F15 | Badges : main, 1re partie sur le champ, série V/D | ✅ | P1 | calculés en local (série de défaites : seulement pour toi, base locale) | T16 |
 | F16 | Items et niveaux en direct | 🔜 | P1 | API locale 2999 seulement en partie | T17 |
 | F17 | Overlay click-through, ouvert/fermé par raccourci | 🟡 | P1 | fenêtre transparente, aucune injection | T18 |

@@ -500,7 +500,7 @@ fn champ_select(etat: &mut Etat, d: &DonneesJeu, cs: ChampSelect, tx: &Sender<Ev
                 cs.allies.iter().filter_map(|a| a.puuid.as_ref().map(|p| (p.to_string(), a.champion, a.moi))).collect();
             if connus.len() > 1 {
                 etat.cs.rangs_demandes = true;
-                crate::rangs::scouter_allies(api.clone(), etat.lcu.clone(), connus, etat.session_compte, tx.clone());
+                crate::rangs::scouter_allies(api.clone(), etat.lcu.clone(), connus, etat.file_gameflow, etat.session_compte, tx.clone());
             }
         }
     }
@@ -648,13 +648,15 @@ fn afficher_rangs(d: &DonneesJeu, joueurs: &[InfoJoueur], sans_equipes: bool) {
             _ => String::new(),
         };
         let maitrise = j.maitrise.map_or(String::new(), |(n, p)| format!(" · maîtrise {n} ({} k pts)", p / 1000));
+        // F14 : winrate sur le champion joué (base locale pour moi, parties lues pour les autres).
+        let sur_champion = j.sur_champion.map_or(String::new(), |b| format!(" · {}", b.texte_long()));
         let moi = if j.moi { " (toi)" } else { "" };
         let badges = if j.badges.is_empty() {
             String::new()
         } else {
             format!("  [{}]", j.badges.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
         };
-        log!("{equipe} {:<13} {solo}{flex}{meilleur}{maitrise}  {}{moi}{badges}", d.nom_champion(j.champion), j.nom);
+        log!("{equipe} {:<13} {solo}{flex}{meilleur}{maitrise}{sur_champion}  {}{moi}{badges}", d.nom_champion(j.champion), j.nom);
     }
 }
 

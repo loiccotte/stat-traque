@@ -4,6 +4,10 @@
 //! ni une norme. Ils ne dépendent que du temps de jeu (donc de MA partie) : aucune
 //! donnée adverse, aucun timer d'objectif ou de sort. Ce sont de simples tables
 //! fixes : coût mémoire et CPU nul.
+//!
+//! Seul l'overlay natif Windows (ui/overlay_natif.rs) s'en sert : sous Linux (tests,
+//! clippy local) ces fonctions sont « jamais utilisées », d'où l'exception ci-dessous.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 /// Repère de CS par minute à un instant donné de la partie.
 ///

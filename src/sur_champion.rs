@@ -24,7 +24,10 @@
 use crate::historique::{famille, Famille, ResumePartie};
 
 /// Nombre maximum de parties téléchargeables par joueur (réglage `bilan_reseau`).
-/// 10 joueurs x 5 = 50 requêtes : la moitié de ce qu'autorise une clé dev en 2 min.
+/// 9 autres joueurs x 5 = 45 requêtes, qui s'ajoutent aux ~31 des rangs : ~76 sur les
+/// 100 / 2 min d'une clé dev (le limiteur fait attendre au-delà, rien n'est perdu).
+/// Arena (jusqu'à 15 autres joueurs) : jusqu'à 75 de plus, étalées par le limiteur.
+/// Une partie téléchargée d'un autre mode (ARAM...) compte dans le budget puis est ignorée.
 pub const RESEAU_MAX: u8 = 5;
 
 /// D'où vient un bilan (pour l'afficher honnêtement).
@@ -138,6 +141,11 @@ fn participation(json: &str, puuid: &str) -> Option<(u16, u16, bool, bool)> {
     Some((p.info.queue_id, moi.champion_id, moi.win, moi.game_ended_in_early_surrender))
 }
 
+/// Le texte est-il une partie match-v5 lisible ? (sert à repérer un cache abîmé)
+fn participation_lisible(json: &str) -> bool {
+    serde_json::from_str::<PartieMini>(json).is_ok()
+}
+
 /// Bilan d'un joueur sur `champion` à partir des ids de ses dernières parties.
 /// `lire(id)` renvoie le JSON match-v5 d'une partie, ou None si on ne l'a pas (pas en
 /// cache et plus de budget réseau). None si aucune partie de la famille n'a été lue :
@@ -184,16 +192,19 @@ pub fn bilan_autre(
     let mut restant = budget;
     bilan_recent(ids, puuid, champion, famille_de(file), |id| {
         if let Some(json) = api.partie_en_cache(id) {
-            return Some(json);
+            // Fichier abîmé (coupure pendant une ancienne écriture...) : on l'oublie et
+            // on le retélécharge si le budget le permet, sinon la partie est sautée.
+            if participation_lisible(&json) {
+                return Some(json);
+            }
+            api.oublier_partie(id);
         }
         if restant == 0 {
             return None;
         }
         restant -= 1;
-        // `partie` écrit la réponse dans le cache permanent : on la relit en texte pour
-        // passer par la même lecture légère (la `Value` complète est lâchée tout de suite).
-        api.partie(id).ok()?;
-        api.partie_en_cache(id)
+        // Écrit dans le cache permanent et renvoyé en texte : jamais téléchargé 2 fois.
+        api.telecharger_partie(id).ok()
     })
 }
 
@@ -300,6 +311,13 @@ mod tests {
         assert_eq!((b.parties, b.regardees), (0, 1));
         assert_eq!(b.texte_court(), "aucune");
         assert!(b.texte_long().contains("une seule de ses parties lue"));
+    }
+
+    #[test]
+    fn repere_un_cache_abime() {
+        assert!(participation_lisible(&partie(420, &[("p", 1, true)], false)));
+        assert!(!participation_lisible("{\"info\":{\"queueId\":4"));
+        assert!(!participation_lisible("{}"));
     }
 
     #[test]

@@ -49,7 +49,7 @@ Fichier `%APPDATA%\stat-traque\reglages.txt`, une ligne `nom=valeur` par réglag
 | `demarrage=oui` | lancement avec Windows : utiliser `stat-traque demarrage oui` / `non` (écrit aussi le registre) | non |
 | `enregistrer=non` | ne pas enregistrer les sessions | enregistrées |
 | `region=kr` | serveur (`stat-traque region kr`) | euw1 |
-| `bilan_reseau=3` | winrate des autres joueurs sur leur champion : télécharger jusqu'à 3 de leurs parties récentes manquantes (0 à 5 ; 10 joueurs × 3 = 30 requêtes de plus par partie) | 0 (parties déjà en cache seulement) |
+| `bilan_reseau=3` | winrate des autres joueurs sur leur champion : télécharger jusqu'à 3 de leurs parties récentes manquantes (0 à 5 ; 9 autres joueurs × 3 = 27 requêtes de plus par partie, davantage en Arena ; une seule fois par partie téléchargée : cache permanent) | 0 (parties déjà en cache seulement) |
 
 Changer de compte dans le client LoL est détecté : ce qui concernait l'ancien compte est oublié.
 

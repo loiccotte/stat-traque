@@ -361,7 +361,9 @@ fn infos(api: &RiotApi, joueur: &Joueur, avec_parties: bool, file: Option<u16>) 
     let serie = if moi {
         let h = crate::historique::Historique::charger(&crate::historique::dossier(), puuid);
         if champion != 0 {
-            j.sur_champion = Some(sur_champion::bilan_local(&h.parties, champion, sur_champion::famille_de(file)));
+            // Base vide (jamais synchronisée) : rien plutôt qu'un « aucune » trompeur.
+            j.sur_champion = Some(sur_champion::bilan_local(&h.parties, champion, sur_champion::famille_de(file)))
+                .filter(|b| b.regardees > 0);
         }
         h.serie(&crate::historique::files_serie(file))
     } else {
@@ -493,15 +495,18 @@ pub fn scouter_partie(api: Arc<RiotApi>, mon_puuid: String, session: u32, tx: Se
                 .zip(&ids)
                 .map(|((j, (puuid, ..)), ids)| {
                     let api = &api;
-                    s.spawn(move || {
+                    let ancien = j.sur_champion;
+                    let fil = s.spawn(move || {
                         if j.moi || j.champion == 0 || ids.is_empty() {
-                            return j.sur_champion;
+                            return ancien;
                         }
                         sur_champion::bilan_autre(api, ids, puuid, j.champion, file, budget)
-                    })
+                    });
+                    (fil, ancien)
                 })
                 .collect();
-            fils.into_iter().map(|f| f.join().ok().flatten()).collect()
+            // Un fil qui a planté garde le bilan déjà affiché (venu du cache).
+            fils.into_iter().map(|(f, ancien)| f.join().unwrap_or(ancien)).collect()
         });
         let mut change = false;
         for (j, b) in infos.iter_mut().zip(nouveaux) {
@@ -526,10 +531,12 @@ pub fn scouter_partie(api: Arc<RiotApi>, mon_puuid: String, session: u32, tx: Se
 /// est d'abord converti (lcu/identite.rs : 1 requête locale + account-v1, en cache 24 h,
 /// via le limiteur global). Tout se passe dans CE thread, jamais dans celui du cerveau.
 /// Coût : ≤ 5 conversions (une fois par joueur et par 24 h) + 2 requêtes par allié.
+/// `file` : file du gameflow (ARAM...), pour comparer MON bilan au bon mode de jeu.
 pub fn scouter_allies(
     api: Arc<RiotApi>,
     lcu: Option<crate::lcu::Lcu>,
     allies: Vec<(String, u16, bool)>,
+    file: Option<u16>,
     session: u32,
     tx: Sender<Evenement>,
 ) {
@@ -562,7 +569,7 @@ pub fn scouter_allies(
         if joueurs.is_empty() {
             return;
         }
-        let infos = infos_paralleles(&api, &joueurs, false, None).into_iter().map(|(j, _)| j).collect();
+        let infos = infos_paralleles(&api, &joueurs, false, file).into_iter().map(|(j, _)| j).collect();
         let _ = tx.send(Evenement::Rangs { session, joueurs: infos });
     });
 }

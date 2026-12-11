@@ -295,6 +295,16 @@ impl RiotApi {
         let chemin = format!("/lol/match/v5/matches/{id}");
         self.requete(region_routage(&self.plateforme), &chemin, Duree::Toujours)
     }
+
+    /// Détail d'une partie SEULEMENT s'il est déjà dans le cache disque : jamais de
+    /// requête réseau. Renvoyé en texte brut pour qu'on le lise avec une petite
+    /// structure (voir sur_champion.rs) au lieu d'une `Value` complète de 60 Ko.
+    pub fn partie_en_cache(&self, id: &str) -> Option<String> {
+        let url = format!("https://{}.api.riotgames.com/lol/match/v5/matches/{id}", region_routage(&self.plateforme));
+        let texte = self.cache.lire(&url)?;
+        compter_cache();
+        Some(texte)
+    }
 }
 
 /// Encode un texte pour l'URL (espaces, accents, caractères spéciaux des pseudos).
@@ -311,6 +321,18 @@ fn encoder(texte: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partie_en_cache_ne_fait_jamais_de_requete() {
+        // Sans clé : une requête réseau échouerait (PasDeCle). On ne lit que le disque.
+        let dossier = std::env::temp_dir().join(format!("stat-traque-test-partie-{}", std::process::id()));
+        let api = RiotApi { cle: None, plateforme: "euw1".into(), limiteur: Limiteur::global(), cache: Cache::nouveau(dossier.clone()) };
+        assert_eq!(api.partie_en_cache("EUW1_1"), None);
+        let url = "https://europe.api.riotgames.com/lol/match/v5/matches/EUW1_1";
+        api.cache.ecrire(url, "{\"info\":{}}", Duree::Toujours);
+        assert_eq!(api.partie_en_cache("EUW1_1").as_deref(), Some("{\"info\":{}}"));
+        let _ = std::fs::remove_dir_all(dossier);
+    }
 
     #[test]
     fn routage_par_region() {

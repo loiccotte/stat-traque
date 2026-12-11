@@ -1062,12 +1062,10 @@ pub fn publier(maj: MajHistorique, donnees: Option<&crate::ddragon::DonneesJeu>)
     });
 }
 
-/// Série en cours d'après la base locale (0 requête) : sert aux badges de série de
-/// MON joueur. `file` : la file de la partie en cours si on la connaît (spectator),
-/// sinon on regarde les classées (solo + flex).
-pub fn serie_locale(puuid: &str, file: Option<u16>) -> i32 {
-    let files: Vec<u16> = file.map_or(vec![420, 440], |f| vec![f]);
-    Historique::charger(&dossier(), puuid).serie(&files)
+/// Files regardées pour MA série (badges, base locale, 0 requête) : celle de la partie
+/// en cours si on la connaît (spectator), sinon les classées (solo + flex).
+pub fn files_serie(file: Option<u16>) -> Vec<u16> {
+    file.map_or(vec![420, 440], |f| vec![f])
 }
 
 // =====================================================================

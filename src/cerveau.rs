@@ -147,6 +147,11 @@ pub fn boucle(rx: Receiver<Evenement>, tx: Sender<Evenement>, mode: Mode) {
                 etat.lcu = None;
                 affichage::modifier(|e| e.client_connecte = false);
                 crate::tray::definir_etat("En attente du client LoL");
+                // Retour au repos (pas de partie suivie) : on rend au système la RAM touchée
+                // pendant la session (champ select, rangs, historique...). Voir memoire.rs.
+                if etat.suivi.is_none() {
+                    crate::memoire::alleger();
+                }
             }
             Evenement::Moi { puuid, summoner_id } => changer_compte(&mut etat, puuid, summoner_id, &tx),
             Evenement::Phase(p) => changer_phase(&mut etat, p, &tx),
@@ -683,7 +688,12 @@ const MIN_PARTIES_MATCHUP: u32 = 10;
 /// cerveau reste disponible).
 fn preparer_stats_en_fond(d: &Arc<DonneesJeu>) {
     let d = d.clone();
+    // Jeton pris AVANT de lancer le thread (pas dans le thread) : ainsi le compteur ne
+    // retombe pas à 0 entre le lancement et le vrai début du travail. (Si le thread Data
+    // Dragon a fini juste avant, un allègement de plus a lieu : sans conséquence.)
+    let jeton = crate::memoire::travail_de_fond();
     std::thread::spawn(move || {
+        let _jeton = jeton; // lâché à la fin du thread (même sur `return` anticipé)
         let patch = stats::patch_court(&d.version);
         if stats::trouver_fichier(&patch).is_none() {
             stats::mettre_a_jour(&patch);

@@ -49,6 +49,7 @@ mod lcu;
 mod live;
 mod maj;
 mod matchups;
+mod memoire;
 mod metriques;
 mod note;
 mod rangs;
@@ -262,6 +263,8 @@ fn verifier_cle_en_fond(reglages: &stockage::Reglages) {
     // Le thread a besoin de SA copie (il vit plus longtemps que `main` ne prête les réglages).
     let reglages = reglages.clone();
     std::thread::spawn(move || {
+        // Travail de fond du démarrage : à sa fin (s'il est le dernier), la RAM est rendue (memoire.rs).
+        let _jeton = memoire::travail_de_fond();
         let api = riot_api::RiotApi::depuis_reglages(&reglages);
         let supprimes = api.nettoyer_cache();
         if supprimes > 0 {

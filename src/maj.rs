@@ -153,6 +153,8 @@ pub fn lancer_en_fond(reglages: &crate::stockage::Reglages) {
         .name("mise-a-jour".into())
         .stack_size(256 * 1024)
         .spawn(move || {
+            // Travail de fond : la RAM est rendue quand le dernier se termine (memoire.rs).
+            let _jeton = crate::memoire::travail_de_fond();
             let Ok(exe) = std::env::current_exe() else { return };
             let (nouveau, ancien) = chemins(&exe);
             let _ = std::fs::remove_file(&nouveau); // téléchargement interrompu la dernière fois

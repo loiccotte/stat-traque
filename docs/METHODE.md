@@ -78,6 +78,20 @@ Parallélisable dès le départ après T01 : **T02, T03, T07, T08**.
 
 La CI Windows (`.github/workflows/ci.yml`) relance `scripts/mesure.ps1` à chaque push.
 
+### RAM au repos sous Windows : ensemble de travail rendu après le démarrage (2026-12-18)
+La CI mesure l'**ensemble de travail** (`WorkingSet64`, la colonne « Mémoire » du Gestionnaire).
+Il était à 16,3–16,5 Mo (HORS BUDGET, sur main aussi) pour ~4,2 Mo de mémoire privée : pages
+touchées par les travaux du démarrage (HTTPS, Data Dragon, tier list) et jamais rendues.
+`src/memoire.rs` : quand le dernier travail de fond se termine (jeton tenu par chaque thread),
+`SetProcessWorkingSetSize(-1, -1)` rend ces pages ; idem à la fermeture du client LoL hors partie.
+
+| Mesure CI Windows | Avant | Après | Budget |
+|---|---|---|---|
+| RAM au repos (ensemble de travail) | 16,3 Mo | 1,7–1,8 Mo | < 15 Mo |
+| dont privée | 4,2 Mo | 3,7–4,2 Mo | — |
+| Pic (pendant le démarrage) | 20,2 Mo | 20,2 Mo | — |
+| CPU au repos | 0,0x % | 0,000–0,039 % | < 0,5 % |
+
 ### Revue `perf` + `qualite` (v0.2) : 15 points relevés, corrigés
 - **Bloquant** : PowerShell lancé toutes les 30 s client fermé -> remplacé par la liste des processus Windows
   (~1 ms), et seulement si le dossier du jeu est inconnu ; plus de sondage de D:/E:/F:.

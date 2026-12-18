@@ -13,6 +13,7 @@ use crate::gameflow::Phase;
 use crate::historique::{FileClassee, Historique, PointLp, ProgressionLp, Recap, ResumePartie};
 use crate::live::{InstantanePartie, JoueurLive};
 use crate::rangs::{Badge, InfoJoueur, Rang};
+use crate::sur_champion::{BilanChampion, Source};
 
 /// (id numérique, id Data Dragon, nom affiché)
 const CHAMPIONS: [(u16, &str, &str); 10] = [
@@ -67,6 +68,13 @@ pub fn etat(phase: Phase) -> EtatAffichage {
                 3 | 4 => vec![Badge::Groupe(1)],
                 6 => vec![Badge::SerieDefaites],
                 _ => Vec::new(),
+            },
+            // F14 : moi depuis ma base locale, quelques autres depuis le cache.
+            sur_champion: match i {
+                0 => Some(BilanChampion { parties: 14, victoires: 9, regardees: 80, source: Source::Locale }),
+                2 | 7 => Some(BilanChampion { parties: 4, victoires: 2, regardees: 12, source: Source::Recentes }),
+                5 => Some(BilanChampion { parties: 0, victoires: 0, regardees: 6, source: Source::Recentes }),
+                _ => None,
             },
         })
         .collect();

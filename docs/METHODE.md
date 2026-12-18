@@ -46,7 +46,7 @@ Les agents sont définis dans `.claude/agents/` ; les règles communes dans `CLA
 | T13 | Import des item sets | dev-lcu | T09, T10 | visible dans la boutique |  |
 | T14 | Écran champ select | dev-ui | T07, T11 | mode proposer / appliquer | 🟡 affichage fait (compos, picks, runes, matchups, objets) |
 | T15 | Rangs des 10 joueurs | dev-riot-api | T06, T09 | affichés en < 2 s |  |
-| T16 | Profil rapide : winrate champion, badges | dev-riot-api | T15 | requêtes bornées et en cache |  |
+| T16 | Profil rapide : winrate champion, badges | dev-riot-api | T15 | requêtes bornées et en cache | ✅ badges ; winrate champion (`sur_champion.rs`) : 0 requête par défaut, ≤ 5 / joueur en option ; à vérifier en vraie partie |
 | T17 | Écran partie en cours | dev-ui | T07, T16 | rafraîchi sur événement | ✅ |
 | T18 | Overlay en jeu click-through | dev-ui | T17 | < 40 Mo en partie | 🟡 natif GDI, à vérifier en jeu sous Windows |
 | T19 | Base locale des parties | dev-donnees | T03, T06 | résumé compact par partie (pas le JSON) | ✅ |
@@ -77,6 +77,20 @@ Parallélisable dès le départ après T01 : **T02, T03, T07, T08**.
 | Recherche du client LoL fermé | PowerShell à chaque seconde | 1 lecture de fichier / 3 s, liste des processus native | ~0 % CPU |
 
 La CI Windows (`.github/workflows/ci.yml`) relance `scripts/mesure.ps1` à chaque push.
+
+### RAM au repos sous Windows : ensemble de travail rendu après le démarrage (2026-12-18)
+La CI mesure l'**ensemble de travail** (`WorkingSet64`, la colonne « Mémoire » du Gestionnaire).
+Il était à 16,3–16,5 Mo (HORS BUDGET, sur main aussi) pour ~4,2 Mo de mémoire privée : pages
+touchées par les travaux du démarrage (HTTPS, Data Dragon, tier list) et jamais rendues.
+`src/memoire.rs` : quand le dernier travail de fond se termine (jeton tenu par chaque thread),
+`SetProcessWorkingSetSize(-1, -1)` rend ces pages ; idem à la fermeture du client LoL hors partie.
+
+| Mesure CI Windows | Avant | Après | Budget |
+|---|---|---|---|
+| RAM au repos (ensemble de travail) | 16,3 Mo | 1,7–1,8 Mo | < 15 Mo |
+| dont privée | 4,2 Mo | 3,7–4,2 Mo | — |
+| Pic (pendant le démarrage) | 20,2 Mo | 20,2 Mo | — |
+| CPU au repos | 0,0x % | 0,000–0,039 % | < 0,5 % |
 
 ### Revue `perf` + `qualite` (v0.2) : 15 points relevés, corrigés
 - **Bloquant** : PowerShell lancé toutes les 30 s client fermé -> remplacé par la liste des processus Windows

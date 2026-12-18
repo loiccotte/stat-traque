@@ -527,6 +527,7 @@ mod tests {
             meilleur: Some(rang("GOLD", "II", 10, 1, 1)),
             maitrise: None,
             badges: Vec::new(),
+            sur_champion: None,
         };
         assert_eq!(meilleur_vu(&j), None);
         j.meilleur = Some(rang("PLATINUM", "IV", 0, 1, 1));

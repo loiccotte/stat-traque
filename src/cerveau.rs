@@ -147,6 +147,11 @@ pub fn boucle(rx: Receiver<Evenement>, tx: Sender<Evenement>, mode: Mode) {
                 etat.lcu = None;
                 affichage::modifier(|e| e.client_connecte = false);
                 crate::tray::definir_etat("En attente du client LoL");
+                // Retour au repos (pas de partie suivie) : on rend au système la RAM touchée
+                // pendant la session (champ select, rangs, historique...). Voir memoire.rs.
+                if etat.suivi.is_none() {
+                    crate::memoire::alleger();
+                }
             }
             Evenement::Moi { puuid, summoner_id } => changer_compte(&mut etat, puuid, summoner_id, &tx),
             Evenement::Phase(p) => changer_phase(&mut etat, p, &tx),
@@ -500,7 +505,7 @@ fn champ_select(etat: &mut Etat, d: &DonneesJeu, cs: ChampSelect, tx: &Sender<Ev
                 cs.allies.iter().filter_map(|a| a.puuid.as_ref().map(|p| (p.to_string(), a.champion, a.moi))).collect();
             if connus.len() > 1 {
                 etat.cs.rangs_demandes = true;
-                crate::rangs::scouter_allies(api.clone(), etat.lcu.clone(), connus, etat.session_compte, tx.clone());
+                crate::rangs::scouter_allies(api.clone(), etat.lcu.clone(), connus, etat.file_gameflow, etat.session_compte, tx.clone());
             }
         }
     }
@@ -648,13 +653,15 @@ fn afficher_rangs(d: &DonneesJeu, joueurs: &[InfoJoueur], sans_equipes: bool) {
             _ => String::new(),
         };
         let maitrise = j.maitrise.map_or(String::new(), |(n, p)| format!(" · maîtrise {n} ({} k pts)", p / 1000));
+        // F14 : winrate sur le champion joué (base locale pour moi, parties lues pour les autres).
+        let sur_champion = j.sur_champion.map_or(String::new(), |b| format!(" · {}", b.texte_long()));
         let moi = if j.moi { " (toi)" } else { "" };
         let badges = if j.badges.is_empty() {
             String::new()
         } else {
             format!("  [{}]", j.badges.iter().map(ToString::to_string).collect::<Vec<_>>().join(", "))
         };
-        log!("{equipe} {:<13} {solo}{flex}{meilleur}{maitrise}  {}{moi}{badges}", d.nom_champion(j.champion), j.nom);
+        log!("{equipe} {:<13} {solo}{flex}{meilleur}{maitrise}{sur_champion}  {}{moi}{badges}", d.nom_champion(j.champion), j.nom);
     }
 }
 
@@ -683,7 +690,12 @@ const MIN_PARTIES_MATCHUP: u32 = 10;
 /// cerveau reste disponible).
 fn preparer_stats_en_fond(d: &Arc<DonneesJeu>) {
     let d = d.clone();
+    // Jeton pris AVANT de lancer le thread (pas dans le thread) : ainsi le compteur ne
+    // retombe pas à 0 entre le lancement et le vrai début du travail. (Si le thread Data
+    // Dragon a fini juste avant, un allègement de plus a lieu : sans conséquence.)
+    let jeton = crate::memoire::travail_de_fond();
     std::thread::spawn(move || {
+        let _jeton = jeton; // lâché à la fin du thread (même sur `return` anticipé)
         let patch = stats::patch_court(&d.version);
         if stats::trouver_fichier(&patch).is_none() {
             stats::mettre_a_jour(&patch);

@@ -112,6 +112,7 @@ mod tests {
             meilleur: None,
             maitrise: None,
             badges: Vec::new(),
+            sur_champion: None,
         };
         // `fin` : événements envoyés après le retour du client avec le compte `second`.
         let rangs_apres = |second: &str, fin: Vec<Evenement>| {

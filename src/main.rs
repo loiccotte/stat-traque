@@ -16,6 +16,7 @@
 //   historique.rs  mes parties, stats perso, LP, récap (base locale TSV)
 //   metriques.rs   métriques détaillées des parties, références par palier et rôle
 //   fiche.rs       fiche joueur (radar, MMR estimé, style) et textes Discord
+//   matchups.rs    fiches matchup des OTP : import CSV / Google Sheet, format ouvert
 //   stockage.rs    dossier %APPDATA%\stat-traque (clé, réglages, cache)
 //   http.rs        clients HTTP partagés
 //   tray.rs        icône Windows
@@ -47,6 +48,8 @@ mod icones;
 mod lcu;
 mod live;
 mod maj;
+mod matchups;
+mod memoire;
 mod metriques;
 mod note;
 mod rangs;
@@ -78,6 +81,7 @@ const AIDE: &str = "stat-traque — alternative légère à Blitz
   stat-traque historique         mes parties, stats perso et LP (base locale, hors ligne)
   stat-traque fiche [Pseudo#TAG] fiche joueur : radar, MMR estimé, style (sans argument : moi)
   stat-traque partager           récap de ma dernière partie, à coller sur Discord
+  stat-traque matchup ...        fiches matchup des OTP (import CSV / Google Sheet) : `matchup aide`
   stat-traque demarrage oui      lance stat-traque avec Windows (non = arrêter)
   stat-traque aide               affiche cette aide";
 
@@ -118,6 +122,10 @@ fn main() {
         ["partager"] => {
             tray::ouvrir_console();
             return fiche::commande_partager();
+        }
+        ["matchup", reste @ ..] => {
+            tray::ouvrir_console();
+            return matchups::commande(reste);
         }
         ["demarrage", choix] => return commande_demarrage(choix),
         ["collecter", minutes] => {
@@ -255,6 +263,8 @@ fn verifier_cle_en_fond(reglages: &stockage::Reglages) {
     // Le thread a besoin de SA copie (il vit plus longtemps que `main` ne prête les réglages).
     let reglages = reglages.clone();
     std::thread::spawn(move || {
+        // Travail de fond du démarrage : à sa fin (s'il est le dernier), la RAM est rendue (memoire.rs).
+        let _jeton = memoire::travail_de_fond();
         let api = riot_api::RiotApi::depuis_reglages(&reglages);
         let supprimes = api.nettoyer_cache();
         if supprimes > 0 {

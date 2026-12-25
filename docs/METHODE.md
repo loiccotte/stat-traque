@@ -56,7 +56,7 @@ Les agents sont définis dans `.claude/agents/` ; les règles communes dans `CLA
 | T23 | Tests avec réponses LCU / Riot simulées | qualite | T05, T06 | `cargo test` vert | 🟡 15 tests unitaires |
 | T24 | Audit conformité Riot | qualite | T13, T18 | checklist validée |  |
 | T25 | Packaging : .exe unique, mise à jour, démarrage Windows | qualite | T08, T24 | release GitHub | 🟡 release, mise à jour, démarrage faits ; audit T24 à faire |
-| T26 | Fiches matchup OTP : format + import CSV / Google Sheet | dev-donnees | T04 | une fiche Zed importée |  |
+| T26 | Fiches matchup OTP : format + import CSV / Google Sheet | dev-donnees | T04 | une fiche Zed importée | 🟡 `matchups.rs` (import, format ouvert, `conseils_pour` pour T28) ; à valider avec un vrai export du Google Sheet |
 | T27 | Détection de l'adversaire de lane en champ select | dev-lcu | T09 | bon adversaire en draft |  |
 | T28 | Affichage de la fiche en champ select et overlay | dev-ui | T14, T26, T27 | affichée en < 100 ms |  |
 | T29 | Fiche joueur : radar, MMR estimé, spécificités (feature/fiche-joueur) | dev-riot-api | T19, T10 | moi : 0 requête ; autre joueur : ≤ 11 requêtes | ✅ logique (`fiche.rs`, `metriques.rs`) + onglet Fiche (`ui/fiche.rs`, radar `ui/radar.rs`) ; demandes via le canal retour enfant -> parent |
@@ -162,3 +162,12 @@ un « Copié » (un seul redessin programmé 2 s plus tard pour l'effacer).
 Polices : seules les polices de base d'egui (Ubuntu-Light, Hack, icônes egui) ; les polices
 emoji (`monochrome_emoji_fonts`) ne sont PAS activées. **À confirmer sous Windows** avec le vrai
 pilote : `stat-traque essai-fenetre` (RAM privée / totale et CPU des deux processus, ~50 s).
+
+## Fiches matchup (T26, `src/matchups.rs`) : coûts
+| Opération | Requêtes Riot | RAM / CPU |
+|---|---|---|
+| `stat-traque matchup importer` (CSV ou lien Google Sheet) | 0 | commande ponctuelle ; fichier borné à 2 Mo ; 1 téléchargement Google si lien |
+| `conseils_pour(champion, adversaire)` (pour T28) | 0 | lecture en flux des seuls fichiers du champion joué ; seules les lignes de l'adversaire restent en RAM |
+| Au repos / en partie | 0 | rien : aucun thread, rien en mémoire |
+
+Taille de l'exe (release Linux) : +67 Ko (6 665 448 -> 6 733 688 octets). Aucune dépendance (lecteur CSV maison).

@@ -197,7 +197,7 @@ pub fn radar(parties: &[ResumePartie], palier: usize, refs: &References) -> Rada
             }
         }
     }
-    let moyenne = |(s, k): (f32, u32)| (k > 0).then(|| s / k as f32);
+    let moyenne = |(s, k): (f32, u32)| (k > 0).then_some(s / k as f32);
     Radar {
         scores: somme_axes.map(|x| moyenne(x).map(score)),
         z_mesures: somme_z.map(moyenne),

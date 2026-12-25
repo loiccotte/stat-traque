@@ -60,9 +60,9 @@ sans chercher dans un onglet pendant le champ select.
 | ID | Feature | Statut | Prio | Mieux que Blitz | Tâche |
 |---|---|---|---|---|---|
 | F35 | Fiche du matchup affichée dès que l'adversaire de lane est connu | 🔜 | P1 | Blitz n'a que des stats, pas de conseils d'experts | T28 |
-| F36 | Import d'un Google Sheet (export CSV) ou d'un CSV, colonnes configurables | 🔜 | P1 | — | T26 |
+| F36 | Import d'un Google Sheet (export CSV) ou d'un CSV, colonnes configurables | ✅ | P1 | colonnes devinées d'après leurs titres (fr/en) ou forcées (`conseils=F+G`), noms de champions tolérants (« Wukong », « MF »), lignes non reconnues signalées ; `stat-traque matchup importer`, 0 requête Riot ; bouton d'import = interface | T26 |
 | F37 | Runes / sorts / objet de départ de la fiche appliqués en 1 clic | 🔜 | P1 | builds par matchup, pas génériques | T26 |
-| F38 | Format de fiche ouvert, partageable entre amis, auteur crédité | 🔜 | P1 | — | T26 |
+| F38 | Format de fiche ouvert, partageable entre amis, auteur crédité | ✅ | P1 | TSV commenté lisible (`matchups/<Champion>__<auteur>.tsv`), ré-importable tel quel, auteur obligatoire et toujours affiché ; `stat-traque matchup <Champion> <Adversaire>` | T26 |
 | F39 | Rappel de la fiche (3 conseils max) dans l'overlay au chargement | 💡 | P2 | — | T28 |
 | F40 | Mes propres notes de matchup, ajoutées après la partie | 💡 | P2 | — | T22 |
 

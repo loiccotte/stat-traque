@@ -170,4 +170,4 @@ pilote : `stat-traque essai-fenetre` (RAM privée / totale et CPU des deux proce
 | `conseils_pour(champion, adversaire)` (pour T28) | 0 | lecture en flux des seuls fichiers du champion joué ; seules les lignes de l'adversaire restent en RAM |
 | Au repos / en partie | 0 | rien : aucun thread, rien en mémoire |
 
-Taille de l'exe (release Linux) : +58 Ko (6 665 448 -> 6 723 576 octets). Aucune dépendance (lecteur CSV maison).
+Taille de l'exe (release Linux) : +67 Ko (6 665 448 -> 6 733 688 octets). Aucune dépendance (lecteur CSV maison).

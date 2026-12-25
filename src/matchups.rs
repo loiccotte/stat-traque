@@ -7,7 +7,7 @@
 //!     UNE fois à l'import), en devinant les colonnes d'après leurs titres, ou avec
 //!     des colonnes choisies à la main (`adversaire=A conseils=F+G`) ;
 //!  2. le range dans NOTRE format, ouvert et lisible (un TSV commenté), dans
-//!     `%APPDATA%\stat-traque\matchups\<Champion>__<auteur>.tsv`. Ce fichier se
+//!     `%APPDATA%\stat-traque\matchups\<Champion>__<auteur>-<empreinte>.tsv`. Ce fichier se
 //!     partage tel quel entre amis et se ré-importe sans rien perdre ;
 //!  3. retrouve la fiche d'un matchup (`conseils_pour`) en lisant EN FLUX les
 //!     seuls fichiers du champion joué : rien n'est gardé en RAM entre deux appels.
@@ -90,9 +90,10 @@ impl Champ {
         match self {
             Champ::Adversaire => &[
                 "adversaire", "adv", "matchup", "matchups", "vs", "contre", "ennemi", "enemy",
-                "opponent", "champion", "champ", "champions",
+                "opponent", "champion", "champ", "champions", "championennemi", "enemychampion",
+                "championadverse",
             ],
-            Champ::Difficulte => &["difficulte", "diff", "difficulty", "niveau", "danger", "rating"],
+            Champ::Difficulte => &["difficulte", "diff", "difficulty", "danger", "rating"],
             Champ::Runes => &["runes", "rune", "keystone", "page", "pagederunes"],
             Champ::Sorts => &["sorts", "sort", "spells", "summoners", "summonerspells", "sums", "invocateur"],
             Champ::Depart => &[
@@ -108,11 +109,18 @@ impl Champ {
     }
 
     /// Ce titre de colonne (normalisé) désigne-t-il ce champ ?
-    /// Égalité, ou titre qui COMMENCE par un synonyme assez long
-    /// (« Objet de départ (Faille) », « Tips lane »).
+    /// - adversaire : titre EXACT seulement (« Matchup difficulty » n'est pas la
+    ///   colonne des adversaires, c'est celle de la difficulté) ;
+    /// - les autres : égalité, ou titre qui CONTIENT un synonyme d'au moins 4 lettres
+    ///   (« Objet de départ (Faille) », « Matchup tips »).
     fn reconnait(self, titre: &str) -> bool {
-        !titre.is_empty()
-            && self.synonymes().iter().any(|s| titre == *s || (s.len() >= 4 && titre.starts_with(s)))
+        if titre.is_empty() {
+            return false;
+        }
+        if self == Champ::Adversaire {
+            return self.synonymes().contains(&titre);
+        }
+        self.synonymes().iter().any(|s| titre == *s || (s.len() >= 4 && titre.contains(s)))
     }
 }
 
@@ -129,7 +137,9 @@ pub enum Difficulte {
 
 impl Difficulte {
     /// « 7/10 », « 3 », « Hard », « Très difficile », « Free win »...
-    /// Les nombres sans « /N » sont lus sur 5 s'ils valent au plus 5, sur 10 sinon.
+    /// Les nombres sans « /N » sont lus sur 5 s'ils valent au plus 5, sur 10 sinon
+    /// (à l'import, `echelle_difficulte` ajoute le « /N » de toute la colonne :
+    /// un 5 d'une fiche notée sur 10 reste « moyen »).
     pub fn depuis_texte(texte: &str) -> Difficulte {
         let t = normaliser_espaces(texte);
         if t.is_empty() {
@@ -156,17 +166,21 @@ impl Difficulte {
                 };
             }
         }
-        // 2. Des mots. L'ordre compte : « très difficile » avant « difficile »,
-        // « défavorable » avant « favorable ».
-        let n = normaliser(texte);
-        let contient = |mots: &[&str]| mots.iter().any(|m| n.contains(m));
+        // 2. Des mots ENTIERS (« Évitez » ne contient pas le mot « ez », « Close » pas
+        // le mot « lose »). On compare aussi chaque paire de mots voisins collés, pour
+        // « très difficile » -> « tresdifficile ». L'ordre compte : extrême d'abord.
+        let mots: Vec<String> =
+            texte.split(|c: char| !c.is_alphanumeric()).map(normaliser).filter(|m| !m.is_empty()).collect();
+        let mut jetons = mots.clone();
+        jetons.extend(mots.windows(2).map(|p| format!("{}{}", p[0], p[1])));
+        let contient = |liste: &[&str]| jetons.iter().any(|j| liste.contains(&j.as_str()));
         if contient(&["extreme", "tresdifficile", "tresdur", "veryhard", "impossible", "nightmare", "cauchemar", "ban"]) {
             Difficulte::Extreme
-        } else if contient(&["difficile", "dur", "hard", "counter", "tough", "defavorable", "desavantage", "losing", "lose"]) {
+        } else if contient(&["difficile", "dur", "hard", "counter", "tough", "defavorable", "desavantage", "losing", "lose", "hardcounter"]) {
             Difficulte::Difficile
         } else if contient(&["moyen", "medium", "skill", "even", "equilibre", "normal", "neutre"]) {
             Difficulte::Moyenne
-        } else if contient(&["facile", "easy", "free", "gratuit", "ez", "favorable", "avantage", "win"]) {
+        } else if contient(&["facile", "easy", "free", "freewin", "gratuit", "ez", "favorable", "avantage", "win"]) {
             Difficulte::Facile
         } else {
             Difficulte::Inconnue
@@ -411,34 +425,45 @@ pub fn lire_csv(texte: &str) -> Vec<Vec<String>> {
     lignes
 }
 
-/// Le séparateur le plus fréquent (hors guillemets) dans les premières lignes.
+/// Le séparateur le plus RÉGULIER (hors guillemets) sur les premières lignes : un
+/// vrai séparateur revient le même nombre de fois sur chaque ligne, alors qu'une
+/// virgule dans un conseil d'un CSV Excel français (`;`, cases sans guillemets) non.
+/// Score d'un candidat = nombre de lignes où il apparaît exactement autant de fois
+/// que sur la plupart des lignes (son « mode », > 0). Égalité : `,` puis `;` puis tab.
 fn deviner_separateur(texte: &str) -> char {
-    let mut comptes = [0usize; 3]; // , ; tabulation
+    const CANDIDATS: [char; 3] = [',', ';', '\t'];
+    // Comptes par ligne : comptes[ligne][candidat].
+    let mut comptes: Vec<[usize; 3]> = vec![[0; 3]];
     let mut entre_guillemets = false;
-    let mut lignes = 0;
     for c in texte.chars() {
-        match c {
-            '"' => entre_guillemets = !entre_guillemets,
-            '\n' if !entre_guillemets => {
-                lignes += 1;
-                if lignes >= 20 {
-                    break;
-                }
+        if c == '"' {
+            entre_guillemets = !entre_guillemets;
+        } else if entre_guillemets {
+            continue;
+        } else if c == '\n' {
+            if comptes.len() >= 20 {
+                break;
             }
-            ',' if !entre_guillemets => comptes[0] += 1,
-            ';' if !entre_guillemets => comptes[1] += 1,
-            '\t' if !entre_guillemets => comptes[2] += 1,
-            _ => {}
+            comptes.push([0; 3]);
+        } else if let Some(k) = CANDIDATS.iter().position(|&x| x == c) {
+            if let Some(derniere) = comptes.last_mut() {
+                derniere[k] += 1;
+            }
         }
     }
-    let max = comptes.iter().copied().max().unwrap_or(0);
-    if max == 0 || comptes[0] == max {
-        ','
-    } else if comptes[1] == max {
-        ';'
-    } else {
-        '\t'
+    let mut meilleur = (',', 0usize);
+    for (k, &sep) in CANDIDATS.iter().enumerate() {
+        // Mode des comptes non nuls : la valeur la plus fréquente.
+        let mut frequences: HashMap<usize, usize> = HashMap::new();
+        for l in comptes.iter().filter(|l| l[k] > 0) {
+            *frequences.entry(l[k]).or_default() += 1;
+        }
+        let score = frequences.values().copied().max().unwrap_or(0);
+        if score > meilleur.1 {
+            meilleur = (sep, score);
+        }
     }
+    meilleur.0
 }
 
 // ---------- Choix des colonnes ----------
@@ -520,15 +545,17 @@ fn lire_reference(reference: &str, titres: Option<&[String]>) -> Result<usize, S
     if let Ok(n) = r.parse::<usize>() {
         return n.checked_sub(1).ok_or_else(|| "les numéros de colonne commencent à 1".to_string());
     }
+    // Un titre exact passe AVANT les lettres : `adversaire=vs` = la colonne « VS ».
+    let cible = normaliser(r);
+    if let Some(i) = titres.and_then(|t| t.iter().position(|t| !cible.is_empty() && normaliser(t) == cible)) {
+        return Ok(i);
+    }
     if !r.is_empty() && r.len() <= 2 && r.chars().all(|c| c.is_ascii_alphabetic()) {
         // A = 0, Z = 25, AA = 26... comme dans un tableur.
         let n = r.to_ascii_uppercase().bytes().fold(0usize, |acc, b| acc * 26 + usize::from(b - b'A' + 1));
         return Ok(n - 1);
     }
-    let cible = normaliser(r);
-    titres
-        .and_then(|t| t.iter().position(|t| normaliser(t) == cible))
-        .ok_or_else(|| format!("colonne « {r} » introuvable (lettre, numéro ou titre exact attendu)"))
+    Err(format!("colonne « {r} » introuvable (lettre, numéro ou titre exact attendu)"))
 }
 
 /// Applique les choix `champ=COLONNE` (ex. `conseils=F+G`) par-dessus les colonnes devinées.
@@ -577,7 +604,8 @@ pub fn importer_csv(
         Some((i, c)) => (i + 1, c.clone()),
         None => (0, Colonnes::default()),
     };
-    let ligne_titres = titres.as_ref().map(|(i, _)| lignes[*i].as_slice());
+    // Titres pour les colonnes forcées par leur nom : la ligne détectée, sinon la 1re.
+    let ligne_titres = titres.as_ref().map(|(i, _)| lignes[*i].as_slice()).or(lignes.first().map(Vec::as_slice));
     appliquer_choix(&mut colonnes, choix, ligne_titres)?;
     let Some(col_adv) = colonnes.adversaire else {
         let premiere = lignes.first().map(|l| l.join(" | ")).unwrap_or_default();
@@ -592,7 +620,7 @@ pub fn importer_csv(
         fiche: Fiche {
             champion: champion.to_string(),
             auteur: auteur.to_string(),
-            source: source.trim().to_string(),
+            source: source_partageable(source),
             lignes: Vec::new(),
         },
         ..Import::default()
@@ -627,6 +655,69 @@ pub fn importer_csv(
     if import.fiche.lignes.is_empty() {
         return Err("aucune ligne de matchup reconnue (les adversaires doivent être des noms de champions)".into());
     }
+    echelle_difficulte(&mut import.fiche.lignes);
+    Ok(import)
+}
+
+/// Une fiche note souvent la difficulté par un simple nombre (« 5 »). Sur quelle
+/// échelle ? On regarde TOUTE la colonne : un nombre au-dessus de 5 = notes sur 10,
+/// sinon sur 5. On ajoute alors « /10 » ou « /5 » aux nombres seuls, pour que la
+/// lecture soit la même pour toutes les lignes (un 5 sur 10 reste « moyen »).
+fn echelle_difficulte(lignes: &mut [Conseil]) {
+    let nombre = |t: &str| t.trim().replace(',', ".").parse::<f32>().ok().filter(|x| *x >= 0.0);
+    let max = lignes.iter().filter_map(|c| nombre(&c.difficulte)).fold(0.0f32, f32::max);
+    if max <= 0.0 || max > 10.0 {
+        return;
+    }
+    let echelle = if max > 5.0 { "/10" } else { "/5" };
+    for c in lignes.iter_mut() {
+        if nombre(&c.difficulte).is_some() {
+            c.difficulte = format!("{}{echelle}", c.difficulte.trim());
+        }
+    }
+}
+
+/// Ce qu'on garde de l'origine d'une fiche : le lien s'il y en a un, sinon
+/// seulement le NOM du fichier (« C:\Users\Jean\zed.csv » -> « zed.csv ») :
+/// la fiche se partage, le nom du compte Windows ne doit pas partir avec.
+fn source_partageable(source: &str) -> String {
+    let s = source.trim();
+    if s.starts_with("https://") || s.starts_with("http://") {
+        return s.to_string();
+    }
+    s.rsplit(['/', '\\']).next().unwrap_or(s).to_string()
+}
+
+/// Ré-import d'une fiche au format stat-traque (venue d'un ami, peut-être modifiée
+/// à la main) : on ne fait PAS confiance à son contenu. Le champion et chaque
+/// adversaire sont ramenés à un identifiant Data Dragon connu (sinon la ligne est
+/// écartée), l'auteur est nettoyé. Le champion sert au nom de fichier : jamais de
+/// « ../ » ni de chemin absolu possible.
+pub fn reconnaitre_fiche(mut f: Fiche, noms: &Noms) -> Result<Import, String> {
+    f.champion = noms.resoudre(&f.champion).ok_or_else(|| format!("champion « {} » inconnu", f.champion))?.to_string();
+    f.auteur = f.auteur.trim().to_string();
+    if f.auteur.is_empty() {
+        return Err("l'auteur de la fiche est obligatoire".into());
+    }
+    let mut import = Import::default();
+    for mut c in std::mem::take(&mut f.lignes) {
+        match noms.resoudre(&c.adversaire) {
+            Some(id) => {
+                c.adversaire = id.to_string();
+                f.lignes.push(c);
+            }
+            None => {
+                import.nb_ignorees += 1;
+                if import.ignorees.len() < 10 {
+                    import.ignorees.push(c.adversaire);
+                }
+            }
+        }
+    }
+    if f.lignes.is_empty() {
+        return Err("aucune ligne de matchup reconnue".into());
+    }
+    import.fiche = f;
     Ok(import)
 }
 
@@ -699,9 +790,16 @@ pub fn lire_fiche(lecteur: impl BufRead, filtre: Option<&str>) -> Option<Fiche> 
             }
             continue;
         }
-        if !titres_vus {
-            titres_vus = true; // la ligne de titres : ordre fixe en version 1
+        if l.trim().is_empty() {
             continue;
+        }
+        if !titres_vus {
+            titres_vus = true;
+            // La ligne de titres (ordre fixe en version 1). Si quelqu'un l'a effacée
+            // à la main, cette 1re ligne est déjà un matchup : on la garde.
+            if l.starts_with("adversaire\t") || l.trim_end() == "adversaire" {
+                continue;
+            }
         }
         let mut cases = l.trim_end_matches('\r').split('\t');
         let Some(adversaire) = cases.next().filter(|a| !a.is_empty()) else { continue };
@@ -735,10 +833,19 @@ fn nom_fichier_auteur(auteur: &str) -> String {
     if s.is_empty() { "auteur".to_string() } else { s }
 }
 
-/// Chemin du fichier d'une fiche : `<Champion>__<auteur>.tsv`.
+/// Empreinte courte (FNV-1a 32 bits) du nom EXACT de l'auteur : deux auteurs
+/// différents (« Zed.King » / « Zed King », pseudos coréens...) n'ont jamais le
+/// même fichier, et le même auteur retombe toujours sur le sien.
+fn empreinte(texte: &str) -> u32 {
+    texte.bytes().fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+}
+
+/// Chemin du fichier d'une fiche : `<Champion>__<auteur>-<empreinte>.tsv`.
 /// Ré-importer la fiche d'un même auteur pour un même champion la REMPLACE.
+/// Le champion est filtré (lettres et chiffres ASCII) : le fichier reste dans `dossier`.
 pub fn chemin_fiche(dossier: &Path, champion: &str, auteur: &str) -> PathBuf {
-    dossier.join(format!("{champion}__{}.tsv", nom_fichier_auteur(auteur)))
+    let champion: String = champion.chars().filter(char::is_ascii_alphanumeric).collect();
+    dossier.join(format!("{champion}__{}-{:08x}.tsv", nom_fichier_auteur(auteur), empreinte(auteur.trim())))
 }
 
 /// Enregistre la fiche (écriture atomique : fichier temporaire puis renommage).
@@ -747,7 +854,10 @@ pub fn sauver(dossier: &Path, f: &Fiche) -> std::io::Result<PathBuf> {
     let chemin = chemin_fiche(dossier, &f.champion, &f.auteur);
     let temporaire = chemin.with_extension(format!("tsv.{}.tmp", std::process::id()));
     std::fs::write(&temporaire, ecrire_fiche(f))?;
-    std::fs::rename(&temporaire, &chemin)?;
+    if let Err(e) = std::fs::rename(&temporaire, &chemin) {
+        let _ = std::fs::remove_file(&temporaire); // pas de fichier temporaire oublié
+        return Err(e);
+    }
     Ok(chemin)
 }
 
@@ -803,21 +913,34 @@ pub fn lien_export_google(lien: &str) -> Option<String> {
     if lien.contains("format=csv") || lien.contains("output=csv") {
         return Some(lien.to_string());
     }
+    // Lien « Publier sur le web » : `/d/e/<ID>/pubhtml?gid=0` -> `/d/e/<ID>/pub?output=csv&gid=0`.
+    if let Some(publie) = reste.strip_prefix("e/") {
+        let id: String = publie.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+        if id.is_empty() {
+            return None;
+        }
+        let mut export = format!("https://docs.google.com/spreadsheets/d/e/{id}/pub?output=csv");
+        if let Some(gid) = gid_du_lien(lien) {
+            export.push_str(&format!("&gid={gid}"));
+        }
+        return Some(export);
+    }
     let id: String = reste.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
     if id.is_empty() {
         return None;
     }
-    // L'onglet (`gid`) : après `gid=`, dans `?gid=` ou `#gid=`.
-    let gid: String = lien
-        .split_once("gid=")
-        .map(|(_, g)| g.chars().take_while(char::is_ascii_digit).collect())
-        .unwrap_or_default();
     let mut export = format!("https://docs.google.com/spreadsheets/d/{id}/export?format=csv");
-    if !gid.is_empty() {
-        export.push_str("&gid=");
-        export.push_str(&gid);
+    if let Some(gid) = gid_du_lien(lien) {
+        export.push_str(&format!("&gid={gid}"));
     }
     Some(export)
+}
+
+/// L'onglet (`gid`) d'un lien Google Sheets : après `gid=`, dans `?gid=` ou `#gid=`.
+fn gid_du_lien(lien: &str) -> Option<String> {
+    let (_, g) = lien.split_once("gid=")?;
+    let gid: String = g.chars().take_while(char::is_ascii_digit).collect();
+    (!gid.is_empty()).then_some(gid)
 }
 
 /// Télécharge un CSV (une seule fois, à l'import ; ce n'est pas l'API Riot,
@@ -831,15 +954,17 @@ fn telecharger(lien: &str) -> Result<String, String> {
         autre => format!("téléchargement impossible : {autre}"),
     })?;
     let type_contenu = reponse.content_type().to_string();
-    let mut texte = String::new();
+    // Lu en octets (une coupure à 2 Mo peut tomber au milieu d'un caractère).
+    let mut octets = Vec::new();
     reponse
         .into_reader()
         .take(TAILLE_MAX + 1)
-        .read_to_string(&mut texte)
+        .read_to_end(&mut octets)
         .map_err(|e| format!("lecture impossible : {e}"))?;
-    if texte.len() as u64 > TAILLE_MAX {
+    if octets.len() as u64 > TAILLE_MAX {
         return Err("fichier trop gros pour une fiche (plus de 2 Mo)".into());
     }
+    let texte = String::from_utf8_lossy(&octets).into_owned();
     if type_contenu.contains("html") {
         return Err("Google a renvoyé une page web au lieu du CSV : le tableau est-il partagé par lien ?".into());
     }
@@ -900,14 +1025,18 @@ fn commande_importer(source: &str, reste: &[&str], noms: &Noms) {
         Err(e) => return println!("Import impossible : {e}"),
     };
     // Fiche déjà au format stat-traque (partagée par un ami) : auteur et contenu gardés.
-    if texte.trim_start_matches('\u{feff}').starts_with(ENTETE_FORMAT) {
+    let premiere = texte.trim_start_matches('\u{feff}').lines().next().unwrap_or("").trim();
+    if premiere.starts_with("#stat-traque matchups") {
+        if premiere != ENTETE_FORMAT {
+            return println!("Import impossible : fiche d'une version plus récente de stat-traque ({premiere}).");
+        }
         let Some(f) = lire_fiche(texte.as_bytes(), None) else {
             return println!("Import impossible : fiche stat-traque abîmée (champion ou auteur manquant).");
         };
-        if noms.resoudre(&f.champion).is_none() {
-            return println!("Import impossible : champion « {} » inconnu.", f.champion);
-        }
-        return enregistrer(&f, noms, 0, &[]);
+        return match reconnaitre_fiche(f, noms) {
+            Ok(i) => enregistrer(&i.fiche, noms, i.nb_ignorees, &i.ignorees),
+            Err(e) => println!("Import impossible : {e}"),
+        };
     }
     let [champion, auteur, choix @ ..] = reste else {
         return println!("Il faut le champion joué et l'auteur de la fiche.\n\n{AIDE}");
@@ -1085,6 +1214,11 @@ mod tests {
         assert_eq!(Difficulte::depuis_texte("???"), Inconnue);
         // Nombre hors échelle : lu comme du texte (inconnu).
         assert_eq!(Difficulte::depuis_texte("12/10"), Inconnue);
+        // Mots entiers seulement : pas de contresens.
+        assert_eq!(Difficulte::depuis_texte("Évitez les trades"), Inconnue);
+        assert_eq!(Difficulte::depuis_texte("Close matchup"), Inconnue);
+        assert_eq!(Difficulte::depuis_texte("Hard counter"), Difficile);
+        assert_eq!(Difficulte::depuis_texte("very hard"), Extreme);
     }
 
     /// Un tableau comme ceux des OTP : titre au-dessus, section, cases à plusieurs lignes,
@@ -1186,6 +1320,11 @@ mod tests {
         assert_eq!(f.lignes.len(), 1);
         assert_eq!(f.lignes[0].difficulte, "Hard");
         assert_eq!(f.lignes[0].conseils, "");
+        // Ligne de titres effacée à la main, ligne vide avant : rien de perdu ni d'inventé.
+        let t = format!("{ENTETE_FORMAT}\n#champion\tZed\n#auteur\tZ\n\nAhri\tHard\nSyndra\t\n");
+        let f = lire_fiche(t.as_bytes(), None).unwrap();
+        let adv: Vec<&str> = f.lignes.iter().map(|c| c.adversaire.as_str()).collect();
+        assert_eq!(adv, ["Ahri", "Syndra"]);
     }
 
     #[test]
@@ -1195,7 +1334,89 @@ mod tests {
         assert_eq!(nom_fichier_auteur("../../x"), "x");
         assert_eq!(nom_fichier_auteur("!!!"), "auteur");
         let c = chemin_fiche(Path::new("d"), "Zed", "Zed King");
-        assert_eq!(c, Path::new("d").join("Zed__zed-king.tsv"));
+        assert_eq!(c, Path::new("d").join(format!("Zed__zed-king-{:08x}.tsv", empreinte("Zed King"))));
+        // Deux auteurs qui donnent le même morceau de nom : deux fichiers différents.
+        assert_ne!(chemin_fiche(Path::new("d"), "Zed", "Zed.King"), c);
+        assert_ne!(chemin_fiche(Path::new("d"), "Zed", "제드장인"), chemin_fiche(Path::new("d"), "Zed", "天才Zed"));
+        // Même auteur (espaces autour) : même fichier, donc remplacé au ré-import.
+        assert_eq!(chemin_fiche(Path::new("d"), "Zed", " Zed King "), c);
+        // Champion piégé : le fichier reste dans le dossier.
+        assert_eq!(chemin_fiche(Path::new("d"), "../../Zed", "x").parent(), Some(Path::new("d")));
+        assert_eq!(chemin_fiche(Path::new("d"), "/Zed", "x").parent(), Some(Path::new("d")));
+    }
+
+    #[test]
+    fn reimport_tsv_sans_confiance() {
+        let n = noms();
+        let f = Fiche {
+            champion: "../../zed".into(),
+            auteur: "  Ami ".into(),
+            source: String::new(),
+            lignes: vec![
+                Conseil { adversaire: "Wukong".into(), ..Conseil::default() },
+                Conseil { adversaire: "Personne".into(), ..Conseil::default() },
+            ],
+        };
+        let i = reconnaitre_fiche(f.clone(), &n).unwrap();
+        assert_eq!(i.fiche.champion, "Zed");
+        assert_eq!(i.fiche.auteur, "Ami");
+        assert_eq!(i.fiche.lignes.len(), 1);
+        assert_eq!(i.fiche.lignes[0].adversaire, "MonkeyKing");
+        assert_eq!(i.ignorees, ["Personne"]);
+        let mut sans_champion = f.clone();
+        sans_champion.champion = "Truc".into();
+        assert!(reconnaitre_fiche(sans_champion, &n).is_err());
+        let mut sans_auteur = f;
+        sans_auteur.auteur = "  ".into();
+        assert!(reconnaitre_fiche(sans_auteur, &n).is_err());
+    }
+
+    #[test]
+    fn source_sans_chemin_personnel() {
+        assert_eq!(source_partageable("C:\\Users\\Jean\\Downloads\\zed.csv"), "zed.csv");
+        assert_eq!(source_partageable("/home/jean/zed.csv"), "zed.csv");
+        assert_eq!(source_partageable("zed.csv"), "zed.csv");
+        let lien = "https://docs.google.com/spreadsheets/d/x/edit";
+        assert_eq!(source_partageable(lien), lien);
+    }
+
+    #[test]
+    fn excel_francais_virgules_dans_les_conseils() {
+        // `;` entre les colonnes, virgules NON protégées dans les conseils.
+        let t = "Adversaire;Difficulté;Conseils\n\
+                 Ahri;3;Recule, attends le 6, puis all-in, garde ton W, ward, trade court\n\
+                 Syndra;4;Joue safe\n";
+        assert_eq!(deviner_separateur(t), ';');
+        let i = importer_csv(t, "Zed", "Z", "", &[], &noms()).unwrap();
+        assert_eq!(i.fiche.lignes.len(), 2);
+        assert!(i.fiche.lignes[0].conseils.starts_with("Recule, attends"));
+    }
+
+    #[test]
+    fn echelle_de_la_colonne() {
+        // Fiche notée sur 10 : le 5 est « moyen », pas « extrême ».
+        let t = "Matchup,Diff\nAhri,5\nSyndra,8\nZed,\"7,5\"\nWukong,Hard\n";
+        let i = importer_csv(t, "Zed", "Z", "", &[], &noms()).unwrap();
+        let d: Vec<&str> = i.fiche.lignes.iter().map(|c| c.difficulte.as_str()).collect();
+        assert_eq!(d, ["5/10", "8/10", "7,5/10", "Hard"]);
+        assert_eq!(Difficulte::depuis_texte(d[0]), Difficulte::Moyenne);
+        // Fiche notée sur 5.
+        let t = "Matchup,Diff\nAhri,5\nSyndra,2\n";
+        let i = importer_csv(t, "Zed", "Z", "", &[], &noms()).unwrap();
+        assert_eq!(i.fiche.lignes[0].difficulte, "5/5");
+    }
+
+    #[test]
+    fn titres_composes() {
+        // « Matchup difficulty » avant « Champion » : c'est la difficulté, pas l'adversaire.
+        let t = "Matchup difficulty,Champion,Matchup tips,Niveau 6\nHard,Ahri,esquive,all-in\n";
+        let i = importer_csv(t, "Zed", "Z", "", &[], &noms()).unwrap();
+        let c = &i.fiche.lignes[0];
+        assert_eq!((c.adversaire.as_str(), c.difficulte.as_str(), c.conseils.as_str()), ("Ahri", "Hard", "esquive"));
+        // Colonne forcée par un titre de 2 lettres : le titre gagne sur la lettre « VS ».
+        let t = "VS,Notes\nAhri,x\n";
+        let i = importer_csv(t, "Zed", "Z", "", &["adversaire=vs"], &noms()).unwrap();
+        assert_eq!(i.fiche.lignes[0].adversaire, "Ahri");
     }
 
     #[test]
@@ -1251,6 +1472,11 @@ mod tests {
         assert_eq!(
             lien_export_google(&format!("{base}/edit?gid=7#gid=7")).as_deref(),
             Some("https://docs.google.com/spreadsheets/d/1AbC-d_9/export?format=csv&gid=7")
+        );
+        assert_eq!(
+            lien_export_google("https://docs.google.com/spreadsheets/d/e/2PACX-1v_x/pubhtml?gid=3&single=true")
+                .as_deref(),
+            Some("https://docs.google.com/spreadsheets/d/e/2PACX-1v_x/pub?output=csv&gid=3")
         );
         let deja = format!("{base}/pub?output=csv");
         assert_eq!(lien_export_google(&deja).as_deref(), Some(deja.as_str()));

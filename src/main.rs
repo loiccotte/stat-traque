@@ -16,6 +16,7 @@
 //   historique.rs  mes parties, stats perso, LP, récap (base locale TSV)
 //   metriques.rs   métriques détaillées des parties, références par palier et rôle
 //   fiche.rs       fiche joueur (radar, MMR estimé, style) et textes Discord
+//   matchups.rs    fiches matchup des OTP : import CSV / Google Sheet, format ouvert
 //   stockage.rs    dossier %APPDATA%\stat-traque (clé, réglages, cache)
 //   http.rs        clients HTTP partagés
 //   tray.rs        icône Windows
@@ -47,6 +48,7 @@ mod icones;
 mod lcu;
 mod live;
 mod maj;
+mod matchups;
 mod metriques;
 mod note;
 mod rangs;
@@ -78,6 +80,7 @@ const AIDE: &str = "stat-traque — alternative légère à Blitz
   stat-traque historique         mes parties, stats perso et LP (base locale, hors ligne)
   stat-traque fiche [Pseudo#TAG] fiche joueur : radar, MMR estimé, style (sans argument : moi)
   stat-traque partager           récap de ma dernière partie, à coller sur Discord
+  stat-traque matchup ...        fiches matchup des OTP (import CSV / Google Sheet) : `matchup aide`
   stat-traque demarrage oui      lance stat-traque avec Windows (non = arrêter)
   stat-traque aide               affiche cette aide";
 
@@ -118,6 +121,10 @@ fn main() {
         ["partager"] => {
             tray::ouvrir_console();
             return fiche::commande_partager();
+        }
+        ["matchup", reste @ ..] => {
+            tray::ouvrir_console();
+            return matchups::commande(reste);
         }
         ["demarrage", choix] => return commande_demarrage(choix),
         ["collecter", minutes] => {

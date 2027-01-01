@@ -38,7 +38,7 @@ pub fn memoire_mo(pid: Option<u32>) -> Option<(f64, f64)> {
             if pid.is_some() {
                 CloseHandle(processus);
             }
-            ok.then(|| (c.WorkingSetSize as f64 / MO, c.PrivateUsage as f64 / MO))
+            ok.then_some((c.WorkingSetSize as f64 / MO, c.PrivateUsage as f64 / MO))
         }
     }
     #[cfg(not(windows))]

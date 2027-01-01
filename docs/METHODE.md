@@ -41,8 +41,8 @@ Les agents sont définis dans `.claude/agents/` ; les règles communes dans `CLA
 | T08 | Banc de mesure perf (RAM, taille, démarrage) | perf | T01 | script reproductible | ✅ |
 | T09 | Machine d'états gameflow (lobby → champ select → partie → fin) | dev-lcu | T05 | transitions loguées | ✅ |
 | T10 | Source des builds / runes (**décision à prendre**) | dev-donnees | T04, T06 | format interne défini |  |
-| T11 | Import auto des runes | dev-lcu | T09, T10 | 1 page gérée, pas de doublon |  |
-| T12 | Sorts d'invocateur auto | dev-lcu | T09, T10 | Flash du bon côté |  |
+| T11 | Import auto des runes | dev-lcu | T09, T10 | 1 page gérée, pas de doublon | 🟡 codé (`lcu/actions.rs`), à vérifier sous Windows |
+| T12 | Sorts d'invocateur auto | dev-lcu | T09, T10 | Flash du bon côté | 🟡 côté de Flash appris en champ select (`flash.rs`, 8 tests), à vérifier sous Windows |
 | T13 | Import des item sets | dev-lcu | T09, T10 | visible dans la boutique |  |
 | T14 | Écran champ select | dev-ui | T07, T11 | mode proposer / appliquer | 🟡 affichage fait (compos, picks, runes, matchups, objets) |
 | T15 | Rangs des 10 joueurs | dev-riot-api | T06, T09 | affichés en < 2 s |  |

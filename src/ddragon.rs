@@ -72,6 +72,8 @@ pub fn charger_en_fond(tx: Sender<Evenement>) {
     std::thread::Builder::new()
         .name("data-dragon".into())
         .spawn(move || {
+            // Travail de fond : la RAM est rendue quand le dernier se termine (memoire.rs).
+            let _jeton = crate::memoire::travail_de_fond();
             let debut = std::time::Instant::now();
             match charger() {
                 Some(d) => {

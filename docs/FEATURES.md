@@ -10,8 +10,8 @@ Priorité : P0 indispensable · P1 important · P2 bonus
 | ID | Feature | Statut | Prio | Mieux que Blitz | Tâche |
 |---|---|---|---|---|---|
 | F01 | Détection du champion survolé / verrouillé | ✅ | P0 | instantané via événement, pas de polling | T05 |
-| F02 | Import auto des runes (champion + rôle) | 🔜 | P0 | une seule page "stat-traque", jamais de doublons | T11 |
-| F03 | Sorts d'invocateur auto (Flash côté D/F mémorisé) | 🔜 | P0 | respecte ta touche Flash habituelle | T12 |
+| F02 | Import auto des runes (champion + rôle) | 🟡 codé, jamais testé sur un vrai client | P0 | une seule page "stat-traque", jamais de doublons | T11 |
+| F03 | Sorts d'invocateur auto (Flash côté D/F mémorisé) | 🟡 logique testée, à vérifier sur un vrai client | P0 | respecte ta touche Flash habituelle : apprise toute seule en champ select (`flash=auto`, par défaut), ou imposée (`flash=d` / `f`) ; 1 écriture de `reglages.txt` quand le côté change | T12 |
 | F04 | Item sets : core, bottes, situationnels (objets de fin de partie match-v5) | ✅ | P1 | un seul set « stat-traque <champion> » dans le client, remplacé (jamais de doublon), `objets=non` pour désactiver | T13 |
 | F05 | Détection du rôle assigné | ✅ | P0 | — | T09 |
 | F06 | ~~Ordre de compétences et objet de départ~~ | ❌ abandonné | — | jugé inutile | — |

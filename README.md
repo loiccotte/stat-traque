@@ -41,7 +41,7 @@ Fichier `%APPDATA%\stat-traque\reglages.txt`, une ligne `nom=valeur` par réglag
 
 | Réglage | Effet | Par défaut |
 |---|---|---|
-| `flash=f` | Flash sur la touche F | D |
+| `flash=d` / `flash=f` | Flash toujours sur D / F (`auto` : la touche que tu utilises en champ select, apprise toute seule dans `flash_memorise`) | auto (D tant que rien n'est appris) |
 | `runes=non` | ne pas changer ma page de runes | appliquées |
 | `sorts=non` | ne pas changer mes sorts | appliqués |
 | `accepter=oui` | accepter la partie automatiquement (« Partie trouvée », après 1,5 s ; dans le client, jamais en jeu) | **désactivé** |

@@ -10,7 +10,6 @@ use super::Lcu;
 use crate::stats::PageRunes;
 
 const PREFIXE_PAGE: &str = "stat-traque";
-const FLASH: u16 = 4;
 
 impl Lcu {
     /// Requête avec corps JSON (POST, PUT, PATCH, DELETE). Erreur = texte lisible.
@@ -56,13 +55,9 @@ pub fn appliquer_runes(lcu: &Lcu, nom: &str, page: &PageRunes) -> Result<(), Str
     })
 }
 
-/// Choisit les sorts. `flash_sur_f` : Flash sur la touche F (sinon D).
-pub fn appliquer_sorts(lcu: &Lcu, sorts: (u16, u16), flash_sur_f: bool) -> Result<(), String> {
-    let (mut d, mut f) = sorts;
-    // On met Flash du côté habituel du joueur.
-    if (d == FLASH && flash_sur_f) || (f == FLASH && !flash_sur_f) {
-        std::mem::swap(&mut d, &mut f);
-    }
+/// Choisit les sorts, déjà rangés (touche D, touche F) : voir `flash::placer`.
+pub fn appliquer_sorts(lcu: &Lcu, sorts: (u16, u16)) -> Result<(), String> {
+    let (d, f) = sorts;
     let corps = json!({"spell1Id": d, "spell2Id": f});
     lcu.envoyer("PATCH", "/lol-champ-select/v1/session/my-selection", Some(&corps))
 }

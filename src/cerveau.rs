@@ -49,6 +49,9 @@ struct SuiviChampSelect {
     stats_lues: Option<(Vec<u16>, stats::Stats)>,
     /// (mon champion, adversaire) du dernier matchup écrit au journal.
     matchup_annonce: (u16, u16),
+    /// Sorts (D, F) que l'APP vient d'appliquer : quand le client nous les renvoie,
+    /// ce n'est pas un choix du joueur, on n'en apprend rien (flash.rs).
+    sorts_appliques: Option<(u16, u16)>,
 }
 
 impl SuiviChampSelect {
@@ -147,6 +150,11 @@ pub fn boucle(rx: Receiver<Evenement>, tx: Sender<Evenement>, mode: Mode) {
                 etat.lcu = None;
                 affichage::modifier(|e| e.client_connecte = false);
                 crate::tray::definir_etat("En attente du client LoL");
+                // Retour au repos (pas de partie suivie) : on rend au système la RAM touchée
+                // pendant la session (champ select, rangs, historique...). Voir memoire.rs.
+                if etat.suivi.is_none() {
+                    crate::memoire::alleger();
+                }
             }
             Evenement::Moi { puuid, summoner_id } => changer_compte(&mut etat, puuid, summoner_id, &tx),
             Evenement::Phase(p) => changer_phase(&mut etat, p, &tx),
@@ -470,10 +478,20 @@ fn champ_select(etat: &mut Etat, d: &DonneesJeu, cs: ChampSelect, tx: &Sender<Ev
         log!("\nChampion : {}{r}", d.nom_champion(cs.champion));
     }
 
+    // 1 bis. Côté de Flash : appris sur les sorts que le joueur a (pré-remplis par le
+    // client ou changés par lui). AVANT l'étape 2 : au verrouillage on applique déjà
+    // avec le bon côté. Rien en rejeu (on n'écrit pas dans les réglages du joueur).
+    // Seulement quand mes sorts CHANGENT : 1 à 3 lectures du fichier par champ select.
+    let sorts_avant = etat.cs.dernier.as_ref().and_then(|d| d.mes_sorts);
+    let nouveaux = crate::flash::sorts_du_joueur(cs.mes_sorts, sorts_avant, etat.cs.sorts_appliques);
+    if let (Some(sorts), true) = (nouveaux, etat.mode != Mode::Rejeu) {
+        memoriser_flash(sorts);
+    }
+
     // 2. Runes + sorts : au verrouillage, une fois par champion.
     if cs.verrouille && cs.champion != 0 && etat.cs.runes_pour != cs.champion {
         etat.cs.runes_pour = cs.champion;
-        runes(etat, d, cs.champion, role);
+        etat.cs.sorts_appliques = runes(etat, d, cs.champion, role);
         objets(etat, d, &cs);
     }
 
@@ -547,20 +565,36 @@ fn afficher_compos(d: &DonneesJeu, allies: &[u16], ennemis: &[u16], role: Option
     });
 }
 
+/// Note dans `reglages.txt` le côté où le joueur met Flash, s'il a changé (voir flash.rs).
+/// Appelée seulement quand mes sorts changent (1 à 3 fois par champ select) : le
+/// fichier (~1 Ko) est relu, puis écrit seulement si le côté change, en pratique une fois.
+fn memoriser_flash(sorts: (u16, u16)) {
+    let mut reglages = crate::stockage::Reglages::charger();
+    if let Some(touche) = crate::flash::a_memoriser(&reglages, sorts) {
+        reglages.set(crate::flash::CLE_MEMORISE, touche.texte());
+        match reglages.sauver() {
+            Ok(()) => log!("Flash mémorisé sur la touche {}.", touche.texte().to_uppercase()),
+            Err(e) => log!("Côté de Flash non mémorisé : {e}"),
+        }
+    }
+}
+
 fn nom_page(d: &DonneesJeu, page: &stats::PageRunes) -> String {
     let n = |id: u16| d.runes.get(&id).map_or(id.to_string(), |s| s.to_string());
     format!("{} + {} [{}]", n(page.perks[0]), n(page.secondaire), page.perks[1..6].iter().map(|&p| n(p)).collect::<Vec<_>>().join(", "))
 }
 
-fn runes(etat: &Etat, d: &DonneesJeu, champion: u16, role: Option<&str>) {
+/// Affiche (et applique si permis) les runes et sorts conseillés. Renvoie les sorts
+/// (D, F) envoyés au client, pour ne pas les prendre ensuite pour un choix du joueur.
+fn runes(etat: &Etat, d: &DonneesJeu, champion: u16, role: Option<&str>) -> Option<(u16, u16)> {
     let patch = stats::patch_court(&d.version);
     let Some(fichier) = stats::trouver_fichier(&patch) else {
         log!("Runes : pas encore de stats pour le patch {patch} (lance `stat-traque collecter 30`).");
-        return;
+        return None;
     };
     let Some(r) = stats::recommander_depuis_fichier(&fichier, champion, role) else {
         log!("Runes : pas assez de parties pour {} sur ce patch.", d.nom_champion(champion));
-        return;
+        return None;
     };
     let portee = r.role.as_deref().map_or("tous rôles".to_string(), String::from);
     log!(
@@ -590,13 +624,17 @@ fn runes(etat: &Etat, d: &DonneesJeu, champion: u16, role: Option<&str>) {
     affichage::modifier(|e| e.champ_select.get_or_insert_with(VueChampSelect::default).runes = Some(vue));
 
     // Application dans le client (pas en rejeu ; désactivable dans reglages.txt).
-    let Some(lcu) = etat.lcu.clone().filter(|_| etat.mode != Mode::Rejeu) else { return };
+    // `?` : pas de client (ou rejeu) -> on s'arrête là, rien n'est envoyé.
+    let lcu = etat.lcu.clone().filter(|_| etat.mode != Mode::Rejeu)?;
     // Relus à chaque fois : un changement fait dans l'onglet Réglages compte tout de suite.
     let reglages = crate::stockage::Reglages::charger();
     let runes_auto = reglages.get("runes") != Some("non");
     let sorts_auto = reglages.get("sorts") != Some("non");
-    let flash_sur_f = reglages.get("flash").is_some_and(|f| f.eq_ignore_ascii_case("f"));
+    // Touche Flash : réglée à la main, sinon apprise (flash.rs), sinon D.
+    let touche_flash = crate::flash::touche_a_utiliser(&reglages);
     let page = r.page;
+    // Sorts dans l'ordre (D, F) qui sera envoyé au client (None si on n'en envoie pas).
+    let envoyes = sorts.filter(|_| sorts_auto).map(|s| crate::flash::placer(s, touche_flash));
     let nom = format!("{} {}", d.nom_champion(champion), r.role.as_deref().unwrap_or(""));
     std::thread::spawn(move || {
         if runes_auto {
@@ -605,13 +643,14 @@ fn runes(etat: &Etat, d: &DonneesJeu, champion: u16, role: Option<&str>) {
                 Err(e) => log!("Runes non appliquées : {e}"),
             }
         }
-        if let (true, Some(s)) = (sorts_auto, sorts) {
-            match crate::lcu::actions::appliquer_sorts(&lcu, s, flash_sur_f) {
+        if let Some(s) = envoyes {
+            match crate::lcu::actions::appliquer_sorts(&lcu, s) {
                 Ok(()) => log!("Sorts appliqués."),
                 Err(e) => log!("Sorts non appliqués : {e}"),
             }
         }
     });
+    envoyes
 }
 
 /// Arena (mode CHERRY, files 1700/1710/1750) : l'API live et spectator ne donnent pas
@@ -683,7 +722,12 @@ const MIN_PARTIES_MATCHUP: u32 = 10;
 /// cerveau reste disponible).
 fn preparer_stats_en_fond(d: &Arc<DonneesJeu>) {
     let d = d.clone();
+    // Jeton pris AVANT de lancer le thread (pas dans le thread) : ainsi le compteur ne
+    // retombe pas à 0 entre le lancement et le vrai début du travail. (Si le thread Data
+    // Dragon a fini juste avant, un allègement de plus a lieu : sans conséquence.)
+    let jeton = crate::memoire::travail_de_fond();
     std::thread::spawn(move || {
+        let _jeton = jeton; // lâché à la fin du thread (même sur `return` anticipé)
         let patch = stats::patch_court(&d.version);
         if stats::trouver_fichier(&patch).is_none() {
             stats::mettre_a_jour(&patch);

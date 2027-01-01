@@ -104,7 +104,7 @@ fn ecart_niveau(ecart: i32) -> String {
 
 /// CS par minute réels, ou `None` avant la première minute (valeur trop instable).
 fn cs_par_minute(cs: u16, secondes: u32) -> Option<f32> {
-    (secondes >= 60).then(|| cs as f32 * 60.0 / secondes as f32)
+    (secondes >= 60).then_some(cs as f32 * 60.0 / secondes as f32)
 }
 
 /// Entier groupé par milliers avec une espace : 5480 -> « 5 480 ».

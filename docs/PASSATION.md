@@ -30,7 +30,8 @@ Tout a été écrit et testé sous Linux (tests unitaires, rejeu, captures Xvfb)
 3. Overlay (LoL en « Sans bordure ») : Ctrl+Maj+Tab l'affiche / le masque, clics traversants,
    le jeu garde le focus, texte net à 125/150 %, disparaît en fin de partie.
 4. Champ select (l'outil d'entraînement en a un) : survol puis verrouillage détectés ;
-   page de runes « stat-traque … » créée (pas de doublon), sorts appliqués (Flash côté D/F),
+   page de runes « stat-traque … » créée (pas de doublon), sorts appliqués (Flash côté D/F ; en `flash=auto`, le côté est appris des sorts
+   pré-remplis par le client : vérifier la ligne « Flash mémorisé sur la touche … » du journal),
    item set visible en boutique. Il faut un fichier de stats (`collecter`, voir plus bas).
 5. Onglet Partie : tableau en direct (port 2999) ; en outil d'entraînement, spectator
    répond 404 (partie personnalisée) : pas de rangs, c'est normal.

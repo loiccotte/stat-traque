@@ -39,6 +39,7 @@ mod demarrage;
 mod enregistreur;
 mod evenement;
 mod fiche;
+mod flash;
 mod gameflow;
 mod historique;
 mod http;

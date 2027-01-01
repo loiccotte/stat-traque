@@ -28,6 +28,10 @@ pub struct ChampSelect {
     pub allies: Vec<Allie>,
     /// Champions ennemis visibles (verrouillés). Vide en partie à l'aveugle.
     pub ennemis: Vec<u16>,
+    /// Mes sorts d'invocateur actuels (touche D, touche F), tels que le client les montre.
+    /// `None` si le client ne les donne pas (ou 0 : mode sans sorts). Sert à apprendre
+    /// de quel côté le joueur met Flash (voir `flash.rs`).
+    pub mes_sorts: Option<(u16, u16)>,
 }
 
 impl ChampSelect {
@@ -49,6 +53,11 @@ fn champion_de(j: &Value) -> u16 {
     }
 }
 
+/// Un sort de la session (`spell1Id` / `spell2Id`) : 0 ou absent = `None`.
+fn sort(v: &Value) -> Option<u16> {
+    v.as_u64().filter(|&id| id != 0 && id <= u16::MAX as u64).map(|id| id as u16)
+}
+
 /// Lit la session. `None` si le format est inattendu.
 pub fn lire(session: &Value) -> Option<ChampSelect> {
     let ma_case = session["localPlayerCellId"].as_i64()?;
@@ -65,6 +74,12 @@ pub fn lire(session: &Value) -> Option<ChampSelect> {
         })
         .collect();
     let moi = allies.iter().find(|a| a.moi)?;
+    // Mes sorts : on relit MA ligne brute de myTeam (les alliés n'en ont pas besoin).
+    let mes_sorts = session["myTeam"]
+        .as_array()?
+        .iter()
+        .find(|j| j["cellId"].as_i64() == Some(ma_case))
+        .and_then(|j| Some((sort(&j["spell1Id"])?, sort(&j["spell2Id"])?)));
     let ennemis = session["theirTeam"]
         .as_array()
         .into_iter()
@@ -89,7 +104,7 @@ pub fn lire(session: &Value) -> Option<ChampSelect> {
         0 => mes_picks.iter().filter_map(|a| a["championId"].as_u64()).find(|&id| id != 0).unwrap_or(0) as u16,
         c => c,
     };
-    Some(ChampSelect { champion, role: moi.role.clone(), verrouille, ennemis, allies })
+    Some(ChampSelect { champion, role: moi.role.clone(), verrouille, ennemis, allies, mes_sorts })
 }
 
 #[cfg(test)]
@@ -115,6 +130,24 @@ mod tests {
         // Partie classée : identité des alliés cachée -> pas de puuid inventé.
         assert!(cs.allies[0].puuid.is_none());
         assert_eq!(cs.allies[1].puuid.as_deref(), Some("moi-puuid"));
+    }
+
+    #[test]
+    fn lit_mes_sorts_seulement() {
+        let session: Value = serde_json::from_str(
+            r#"{"localPlayerCellId":1,"myTeam":[
+                {"cellId":0,"championId":1,"spell1Id":4,"spell2Id":7},
+                {"cellId":1,"championId":2,"spell1Id":14,"spell2Id":4}]}"#,
+        )
+        .unwrap();
+        // Ce sont MES sorts (case 1), pas ceux de l'allié.
+        assert_eq!(lire(&session).unwrap().mes_sorts, Some((14, 4)));
+        // Absents ou à 0 (mode sans sorts) : rien.
+        let sans: Value = serde_json::from_str(
+            r#"{"localPlayerCellId":0,"myTeam":[{"cellId":0,"championId":1,"spell1Id":0,"spell2Id":0}]}"#,
+        )
+        .unwrap();
+        assert_eq!(lire(&sans).unwrap().mes_sorts, None);
     }
 
     #[test]

@@ -7,6 +7,7 @@ use super::composants;
 use super::ecrans::{vide, Ecran};
 use super::reglages::{libelle_region, FormReglages, REGIONS};
 use super::theme;
+use crate::flash::Touche;
 use crate::stockage::Reglages;
 
 pub(super) fn dessiner_journal(ui: &mut Ui, messages: &[String]) {
@@ -33,8 +34,14 @@ pub(super) fn dessiner_reglages(ui: &mut Ui, ecran: &mut Ecran) {
     composants::panneau(ui, Some("Champ select"), |ui| {
         ui.horizontal(|ui| {
             ui.label("Flash sur la touche");
-            ui.radio_value(&mut f.flash_sur_f, false, "D");
-            ui.radio_value(&mut f.flash_sur_f, true, "F");
+            // « Auto » : l'app suit la touche que tu utilises en champ select (flash.rs).
+            let auto = match f.flash_appris {
+                Some(t) => format!("Auto (ta touche : {})", t.texte().to_uppercase()),
+                None => "Auto".to_string(),
+            };
+            ui.radio_value(&mut f.flash, None, auto);
+            ui.radio_value(&mut f.flash, Some(Touche::D), "D");
+            ui.radio_value(&mut f.flash, Some(Touche::F), "F");
         });
         ui.checkbox(&mut f.runes_auto, "Appliquer les runes conseillées au verrouillage");
         ui.checkbox(&mut f.sorts_auto, "Appliquer les sorts conseillés au verrouillage");
